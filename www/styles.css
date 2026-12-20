@@ -181,3 +181,7 @@ body.timer-on #app { padding-bottom: calc(var(--tab-h) + var(--safe-bottom) + 14
 .tile.missed { outline: 1px solid var(--danger); outline-offset: -1px; }
 .tile.lifted { opacity: .35; }
 .tile.ghost { position: fixed; z-index: 50; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); transform: scale(1.03); }
+
+[hidden] { display: none !important; }
+.trips { display: grid; grid-template-columns: 1fr; gap: 0; }
+.trip h3 { font-size: 15px; }

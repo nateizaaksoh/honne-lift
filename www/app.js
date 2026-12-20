@@ -145,20 +145,50 @@
   }
   function cardioSheet(dateISO, sid, item) {
     const plan = S.cardioPlan;
-    let c = item ? { session: { id: item.id }, week: item.week, minutes: item.minutes, benchmark: item.benchmark, name: item.name, settings: item.settings, notes: item.notes, planWeek: item.wISO } : cardioFor(dateISO);
+    let c = item ? { session: { id: item.id, modality: item.modality || (item.type === 'hike' ? 'trail' : '') }, week: item.week, minutes: item.minutes, benchmark: item.benchmark, name: item.name, settings: item.settings, notes: item.notes, planWeek: item.wISO } : cardioFor(dateISO);
     if (item) sid = null;
     if (sid && plan) { const s = plan.sessions.find((x) => x.id === sid); if (s && (!c || c.session.id !== sid)) { const wk = cardioWeek(dateISO); c = { session: s, week: wk, minutes: (s.minutesByWeek && s.minutesByWeek[wk - 1]) || 30, benchmark: false, name: s.name, settings: s.settings, notes: s.notes }; } }
     const last = S.cardio.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).filter((x) => !c || x.sessionId === c.session.id).pop();
     sheet(`<span class="eyebrow">${c ? (c.benchmark ? 'Benchmark' : 'Zone 2') + ' · week ' + c.week : 'Cardio'}</span><h2>${esc(c ? c.name : 'Cardio session')}</h2>
       ${c && c.settings ? `<p class="small">${esc(c.settings)}</p>` : ''}${plan && plan.zone2 && !(c && c.benchmark) ? `<p class="small mute">${esc(plan.zone2)}</p>` : ''}
-      ${last ? `<p class="num small mute">Last: ${fmtDate(last.date)} · ${last.minutes} min${last.avgHr ? ' · ' + last.avgHr + ' bpm' : ''}${last.setting ? ' · ' + esc(last.setting) : ''}${last.rpe ? ' · RPE ' + last.rpe : ''}</p>` : ''}
+      ${last ? `<p class="num small mute">Last: ${fmtDate(last.date)} · ${last.minutes} min${last.avgHr ? ' · ' + last.avgHr + ' bpm' : ''}${cardioSummary(last) ? ' · ' + esc(cardioSummary(last)) : ''}${last.rpe ? ' · RPE ' + last.rpe : ''}</p>` : ''}
       <label class="field"><span>Date</span><input type="date" id="c-date" value="${dateISO}"></label>
       <div class="grid3"><label class="field"><span>Minutes</span><input type="number" inputmode="numeric" id="c-min" value="${c ? c.minutes : 30}"></label>
       <label class="field"><span>Avg HR</span><input type="number" inputmode="numeric" id="c-hr" placeholder="${c && c.benchmark ? 'min 10–30' : 'optional'}"></label>
       <label class="field"><span>RPE</span><input type="number" inputmode="decimal" step="0.5" id="c-rpe" placeholder="${c && c.benchmark ? 'at end' : '3–4'}"></label></div>
-      <label class="field"><span>Incline / speed or level</span><input type="text" id="c-set" value="${esc(last && last.setting ? last.setting : '')}" placeholder="e.g. 12% · 5.0 km/h, or level 7"></label>
+      ${cardioFields(c, last)}
       <input type="hidden" id="c-sid" value="${c ? c.session.id : ''}"><input type="hidden" id="c-bench" value="${c && c.benchmark ? '1' : ''}"><input type="hidden" id="c-name" value="${esc(c ? c.name : 'Cardio')}"><input type="hidden" id="c-pw" value="${c && c.planWeek ? c.planWeek : ''}">
       <div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn primary grow" data-act="save-cardio">Save</button></div>`);
+  }
+  function defaultCardioType(c) {
+    const mod = (c && c.session && c.session.modality) || '';
+    if (c && c.benchmark) return 'treadmill';
+    if (/^stair/.test(mod)) return 'stairs';
+    if (/trail/.test(mod) && !/treadmill/.test(mod)) return 'hike';
+    return 'treadmill';
+  }
+  function cardioFields(c, last) {
+    const ty = (last && last.type) || defaultCardioType(c);
+    const v = (k, d) => esc(last && last.type === ty && last[k] != null ? last[k] : d);
+    const bench = c && c.benchmark;
+    return `<input type="hidden" id="c-type" value="${ty}"><div class="seg" style="margin-bottom:12px">${[['treadmill', 'Treadmill'], ['stairs', 'Stairs'], ['hike', 'Hike']].map(([k, l]) => `<button class="${k === ty ? 'on' : ''}" data-act="c-type" data-t="${k}">${l}</button>`).join('')}</div>
+      <div class="grid3 cf cf-treadmill" ${ty !== 'treadmill' ? 'hidden' : ''}><label class="field"><span>Incline %</span><input type="number" inputmode="decimal" step="0.5" id="c-inc" value="${bench ? 12 : v('incline', '')}"></label><label class="field"><span>Speed km/h</span><input type="number" inputmode="decimal" step="0.1" id="c-spd" value="${bench ? 5 : v('speed', '')}"></label><label class="field"><span>Pack kg</span><input type="number" inputmode="decimal" id="c-pack1" value="${v('packKg', '')}" placeholder="0"></label></div>
+      <div class="grid3 cf cf-stairs" ${ty !== 'stairs' ? 'hidden' : ''}><label class="field"><span>Floors</span><input type="number" inputmode="numeric" id="c-floors" placeholder="from display"></label><label class="field"><span>Level</span><input type="number" inputmode="numeric" id="c-level" value="${v('level', '')}"></label><label class="field"><span>Pack kg</span><input type="number" inputmode="decimal" id="c-pack2" value="${v('packKg', '')}" placeholder="0"></label></div>
+      <div class="grid3 cf cf-hike" ${ty !== 'hike' ? 'hidden' : ''}><label class="field"><span>Distance km</span><input type="number" inputmode="decimal" step="0.1" id="c-dist"></label><label class="field"><span>Gain m</span><input type="number" inputmode="numeric" id="c-gain"></label><label class="field"><span>Pack kg</span><input type="number" inputmode="decimal" id="c-pack3" value="${v('packKg', '')}" placeholder="0"></label></div>
+      <p class="small mute" style="margin:0">Vertical metres: treadmill = distance × incline, stairs ≈ 3 m per floor, hike = gain you enter.</p>`;
+  }
+  function vertOf(x) {
+    if (x.vert != null) return x.vert;
+    if (x.type === 'treadmill' && x.incline && x.speed) return Math.round((x.speed * x.minutes / 60) * (x.incline / 100) * 1000);
+    if (x.type === 'stairs' && x.floors) return Math.round(x.floors * 3);
+    if (x.type === 'hike' && x.gainM) return x.gainM;
+    return null;
+  }
+  function cardioSummary(x) {
+    if (x.type === 'treadmill' && x.incline) return x.incline + '% · ' + (x.speed || '?') + ' km/h';
+    if (x.type === 'stairs') return (x.floors ? x.floors + ' floors' : '') + (x.level ? ' · L' + x.level : '');
+    if (x.type === 'hike') return (x.distKm ? x.distKm + ' km' : '') + (x.gainM ? ' · +' + x.gainM + ' m' : '');
+    return x.setting || '';
   }
   function cardioCard(dateISO) {
     const c = cardioFor(dateISO); if (!c || c.started === false) return '';
@@ -321,7 +351,7 @@
       const o = ov['C:' + x.id];
       const done = S.cardio.find((y) => y.sessionId === x.id && (y.planWeek ? y.planWeek === wISO : inWeek(y.date, wISO)));
       const mins = bench ? 30 : (x.minutesByWeek && x.minutesByWeek[wk - 1]) || x.minutes || 30;
-      items.push({ key: 'C:' + x.id, kind: 'cardio', id: x.id, name: bench ? b.name : x.name, def, date: o && o !== 'skip' ? o : def, skipped: o === 'skip', week: wk, done, wISO, benchmark: bench, minutes: mins, settings: bench ? b.protocol : x.settings, notes: bench ? b.interpretation : x.notes, sub: mins + ' min' });
+      items.push({ key: 'C:' + x.id, kind: 'cardio', id: x.id, name: bench ? b.name : x.name, def, date: o && o !== 'skip' ? o : def, skipped: o === 'skip', week: wk, done, wISO, benchmark: bench, minutes: mins, settings: bench ? b.protocol : x.settings, notes: bench ? b.interpretation : x.notes, modality: x.modality, sub: mins + ' min' });
     });
     return items;
   }
@@ -544,6 +574,7 @@
       entries: a.entries.map((e) => ({ name: e.name, target: e.target, sets: e.sets.filter((s) => s.done).map((s) => ({ w: s.w, r: s.r, rpe: s.rpe, done: true })) })).filter((e) => e.sets.length)
     };
     S.sessions.push(sess); S.active = null; stopTimer(); save();
+    if (pendingBundle) setTimeout(() => checkUpdate(false), 4000);
     tab = 'today'; render();
     sheet(`<span class="eyebrow">Logged</span><h2>${esc(sess.dayName)} — ${sess.duration} min</h2>
       ${prs.length ? '<p>New estimated 1RM:</p>' + prs.map((p) => `<div class="list-item"><span>${esc(p.name)}</span><span class="num">${p.prev} → <b>${p.e1rm}</b></span></div>`).join('') : '<p class="mute">No new PRs this time. Consistency is what moves the line.</p>'}
@@ -580,7 +611,7 @@
     const mx = Math.max(60, ...wks);
     h += `<div class="row" style="align-items:flex-end;height:90px;gap:6px">${wks.map((m) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${(m / mx) * 62 + 2}px;background:var(--teal-deep);border-radius:2px"></div><span class="num" style="font-size:10px;color:var(--ink-mute)">${m}</span></div>`).join('')}</div></div>`;
     if (bench.length) h += `<div class="card"><span class="eyebrow">Climb test · avg HR (lower is fitter)</span>${lineChart([{ points: bench.map((b) => ({ x: ts(b.date), y: num(b.avgHr) })), color: 'var(--ink)' }])}</div>`;
-    h += `<div class="card paper">${cs.slice().reverse().slice(0, 20).map((x) => `<div class="list-item small"><span class="num">${fmtDate(x.date, true)}</span><span class="grow">${esc(x.name)}</span><span class="num mute">${x.minutes}′${x.avgHr ? ' · ' + x.avgHr : ''}</span><button class="link" data-act="del-cardio" data-id="${x.id}" style="color:var(--ink-mute)">${icon('x')}</button></div>`).join('')}</div></div>`;
+    h += `<div class="card paper">${cs.slice().reverse().slice(0, 20).map((x) => `<div class="list-item small"><span class="num">${fmtDate(x.date, true)}</span><span class="grow">${esc(x.name)}</span><span class="num mute">${x.minutes}′${vertOf(x) ? ' · ' + vertOf(x) + 'm' : ''}${x.avgHr ? ' · ' + x.avgHr : ''}</span><button class="link" data-act="del-cardio" data-id="${x.id}" style="color:var(--ink-mute)">${icon('x')}</button></div>`).join('')}</div></div>`;
     return h;
   }
 
@@ -620,6 +651,57 @@
       <div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn primary grow" data-act="save-body">Save</button></div>`);
   }
 
+  // ---------- trip readiness ----------
+  const DEFAULT_TRIPS = [
+    { id: 'dolo', name: 'Dolomites', date: '2027-07-10', need: 'Day hikes of 800–1,200 m up and down, often back to back.' },
+    { id: 'uganda', name: 'Uganda · Bwindi gorilla trek', date: '2027-09-05', need: '1–6 h of steep, muddy trail at 1,200–2,600 m.' },
+    { id: 'chalten', name: 'Patagonia · Laguna de los Tres', date: '2027-11-08', need: '20–24 km return with 750–1,000 m, the last 400 m in the final kilometre.' },
+    { id: 'peru', name: 'Peru · Sacred Valley and Cusco', date: '2027-11-18', need: 'Walking days at 2,900–3,400 m.' }
+  ];
+  // Weekly targets per cardio phase (time on feet in minutes, vertical metres). Set by the coach as working targets.
+  const PHASE_TARGETS = { 'Aerobic base': { tof: [105, 170], vert: [900, 1600] }, 'Build': { tof: [170, 210], vert: [1600, 2500] }, 'Hike-specific': { tof: [210, 300], vert: [2500, 4000] }, 'Taper and Dolomites': { tof: [120, 180], vert: [1500, 2500] }, 'Maintain for Uganda': { tof: [180, 240], vert: [2000, 3000] }, 'Patagonia and Peru build': { tof: [240, 330], vert: [3000, 4000] } };
+  function phaseFor(dISO) { const ph = (S.cardioPlan && S.cardioPlan.phases) || []; return ph.find((x) => dISO >= x.from && dISO <= x.to) || null; }
+  function phaseTarget(dISO) {
+    const ph = phaseFor(dISO); if (!ph) return null;
+    const t = PHASE_TARGETS[ph.name]; if (!t) return null;
+    const k = Math.max(0, Math.min(1, daysBetween(ph.from, dISO) / Math.max(7, daysBetween(ph.from, ph.to))));
+    let tof = Math.round(t.tof[0] + (t.tof[1] - t.tof[0]) * k), vert = Math.round(t.vert[0] + (t.vert[1] - t.vert[0]) * k);
+    // phase 1: use the plan's own minutes for that week
+    if (ph.name === 'Aerobic base' && S.cardioPlan) { const wk = cardioWeek(dISO); const m = S.cardioPlan.sessions.reduce((a, x) => a + ((x.minutesByWeek && x.minutesByWeek[wk - 1]) || 0), 0); if (m) tof = m; }
+    return { phase: ph.name, tof, vert };
+  }
+  function weekTotals(wISO) {
+    const xs = S.cardio.filter((x) => inWeek(x.date, wISO));
+    return { tof: xs.reduce((a, x) => a + (num(x.minutes) || 0), 0), vert: xs.reduce((a, x) => a + (vertOf(x) || 0), 0), n: xs.length };
+  }
+  function viewReadiness() {
+    const trips = S.trips || DEFAULT_TRIPS; const today = iso();
+    let h = `<div class="section"><div class="row between"><span class="eyebrow">Trip readiness</span><button class="link" data-act="edit-trips">Edit dates</button></div>`;
+    h += `<div class="trips">${trips.map((t) => { const d = daysBetween(today, t.date); return `<div class="card trip"><div class="card-head"><h3>${esc(t.name)}</h3><span class="tag ${d < 0 ? 'ghost' : ''}">${d < 0 ? 'Done' : d < 14 ? d + ' days' : Math.round(d / 7) + ' wks'}</span></div><div class="num small mute">${fmtDate(t.date)} ${t.date.slice(0, 4)}${t.approx !== false && !t.set ? ' · approx' : ''}</div><p class="small" style="margin:6px 0 0">${esc(t.need)}</p></div>`; }).join('')}</div>`;
+    const cur = weekStart(today); const tgt = phaseTarget(today); const tot = weekTotals(cur);
+    if (tgt) {
+      h += `<div class="card"><span class="eyebrow">This week · ${esc(tgt.phase)}</span>
+        <div class="row between small"><span>Time on feet</span><span class="num">${tot.tof} / ${tgt.tof} min</span></div><div class="bar"><i style="width:${Math.min(100, (tot.tof / tgt.tof) * 100)}%"></i></div>
+        <div class="row between small" style="margin-top:12px"><span>Vertical metres</span><span class="num">${tot.vert} / ${tgt.vert} m</span></div><div class="bar"><i style="width:${Math.min(100, (tot.vert / tgt.vert) * 100)}%"></i></div></div>`;
+    }
+    // last 10 weeks: vert bars vs target, time on feet
+    const weeks = []; for (let k = 9; k >= 0; k--) { const w = addDays(cur, -7 * k); const t = phaseTarget(addDays(w, 3)); weeks.push(Object.assign({ w, t }, weekTotals(w))); }
+    if (S.cardio.length) {
+      const mx = Math.max(500, ...weeks.map((x) => Math.max(x.vert, x.t ? x.t.vert : 0)));
+      h += `<div class="card"><span class="eyebrow">Vertical metres per week · line = phase target</span><div class="row" style="align-items:flex-end;height:110px;gap:6px">${weeks.map((x) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px;position:relative;height:100%;justify-content:flex-end">${x.t ? `<div style="position:absolute;left:0;right:0;bottom:${(x.t.vert / mx) * 80 + 18}px;border-top:2px solid var(--ink)"></div>` : ''}<div style="width:100%;height:${(x.vert / mx) * 80 + 2}px;background:var(--teal-deep);border-radius:2px"></div><span class="num" style="font-size:10px;color:var(--ink-mute)">${x.vert >= 1000 ? r1(x.vert / 1000) + 'k' : x.vert}</span></div>`).join('')}</div>
+        <div class="row between num small mute" style="margin-top:8px"><span>Time on feet: ${weeks.slice(-4).map((x) => x.tof).join(' · ')} min (last 4 wks)</span></div></div>`;
+    }
+    const bench = S.cardio.filter((x) => x.benchmark && x.avgHr).sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (bench.length) h += `<div class="card"><span class="eyebrow">Climb test avg HR · lower is fitter</span>${lineChart([{ points: bench.map((b) => ({ x: ts(b.date), y: num(b.avgHr) })), color: 'var(--ink)' }])}</div>`;
+    else h += `<p class="small mute">The climb test in cardio weeks 3 and 6 adds your aerobic trend here.</p>`;
+    return h + `</div>`;
+  }
+  function editTripsSheet() {
+    const trips = S.trips || DEFAULT_TRIPS;
+    sheet(`<span class="eyebrow">Trips</span><h2>Trip dates</h2>${trips.map((t, i) => `<label class="field"><span>${esc(t.name)}</span><input type="date" data-trip="${i}" value="${t.date}"></label>`).join('')}
+      <button class="btn primary block" data-act="close-sheet" style="margin-top:8px">Done</button>`, render);
+  }
+
   function viewGoals() {
     const g = S.goals; const lbf = latest('bf'); const lw = latest('weight');
     let h = `<span class="eyebrow">Targets</span><h1>Goals</h1>`;
@@ -650,6 +732,7 @@
     for (let k = 7; k >= 0; k--) { const st = new Date(mon); st.setDate(st.getDate() - 7 * k); const s0 = iso(st); const n = S.sessions.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; const c = S.cardio.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; weeks.push({ s0, n, c }); }
     const per = S.program.days.length || 3;
     h += `<div class="section"><span class="eyebrow">Sessions per week · last 8 weeks</span><div class="card"><div class="row" style="align-items:flex-end;height:80px;gap:6px">${weeks.map((w) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${Math.min(1, w.n / per) * 56 + 2}px;background:${w.n >= per ? 'var(--teal-deep)' : 'var(--chart-faint)'};border-radius:2px"></div><span class="num" style="font-size:10px;color:var(--ink-mute)">${w.n}${S.cardioPlan ? '+' + w.c : ''}</span></div>`).join('')}</div>${S.cardioPlan ? '<p class="num small mute" style="margin:8px 0 0">Lifting + cardio sessions</p>' : ''}</div></div>`;
+    h += viewReadiness();
     return h;
   }
 
@@ -676,9 +759,12 @@
     h += `<div class="card"><span class="eyebrow">Appearance</span><div class="seg">${['system', 'light', 'dark'].map((t) => `<button class="${t === th ? 'on' : ''}" data-act="theme" data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div><p class="small mute" style="margin:8px 0 0">System follows your phone's dark mode setting.</p></div>`;
     h += `<div class="card"><span class="eyebrow">Your data</span><p class="small">Everything lives on this phone. Export a backup after big sessions, and before changing phones or reinstalling.</p>
       <div class="row wrap"><button class="btn primary sm" data-act="export">Export backup</button><button class="btn ghost sm" data-act="import">Restore backup</button></div>
-      <p class="num small mute" style="margin-top:12px">${S.sessions.length} sessions · ${S.body.length} weigh-ins</p></div>`;
+      <p class="num small mute" style="margin-top:12px">${S.sessions.length} sessions · ${S.body.length} weigh-ins</p>
+      <hr class="rule" style="margin:16px 0"><span class="eyebrow">Auto-backup · weekly</span>
+      <p class="small" style="margin-bottom:12px">${S.settings.lastAutoBackup ? 'Last: ' + fmtDate(S.settings.lastAutoBackup.date, true) + ' · ' + (S.settings.lastAutoBackup.dir === 'DOCUMENTS' ? 'Documents/' : S.settings.lastAutoBackup.dir === 'EXTERNAL' ? 'Android/data/com.honne.lift/files/' : 'internal storage (lost on uninstall) ') + AUTO_DIR : 'No auto-backup yet.'} The newest 8 are kept. Restore picks any of them.${S.settings.lastAutoBackupError ? '<br><span style="color:var(--danger)">' + esc(S.settings.lastAutoBackupError) + '</span>' : ''}</p>
+      <button class="btn ghost sm" data-act="backup-now">Back up now</button></div>`;
     h += `<div style="text-align:center;margin-top:24px"><button class="link" data-act="wipe" style="color:var(--danger)">Erase all data</button></div>`;
-    h += `<div class="card" style="margin-top:24px"><span class="eyebrow">Updates</span><p class="small" style="margin-bottom:12px">The app checks for updates each time it opens and installs them on the next launch.${updateNote ? '<br><span class="mute">' + esc(updateNote) + '</span>' : ''}</p><button class="btn ghost sm" data-act="check-update">Check now</button></div>`;
+    h += `<div class="card" style="margin-top:24px"><span class="eyebrow">Updates</span><p class="small" style="margin-bottom:12px">The app checks for updates each time it opens and installs them on the next launch.${updateNote ? '<br><span class="mute">' + esc(updateNote) + '</span>' : ''}</p><div class="row wrap"><button class="btn ghost sm" data-act="check-update">Check now</button>${pendingBundle ? '<button class="btn primary sm" data-act="apply-update">Apply ' + esc(pendingBundle.version) + ' now</button>' : ''}</div></div>`;
     h += `<p class="num small mute" style="text-align:center;margin-top:24px">HONNE Lift v${window.APP_VERSION || '1.0'} · native ${window.NATIVE_VERSION || 1}</p>`;
     return h;
   }
@@ -748,6 +834,28 @@
   }
 
   // ---------- data in/out ----------
+  const AUTO_DIR = 'HONNE-Lift';
+  async function autoBackup(force) {
+    if (!native || !P.Filesystem) { if (force) toast('Auto-backup works in the installed app only'); return; }
+    const last = S.settings.lastAutoBackup;
+    if (!force && last && daysBetween(last.date, iso()) < 7) return;
+    const name = 'honne-lift-backup-' + iso() + '.json';
+    const data = JSON.stringify(Object.assign({ exportedAt: new Date().toISOString(), app: 'honne-lift', auto: true }, S, { settings: Object.assign({}, S.settings, { lastAutoBackup: null }) }), null, 2);
+    let where = null, err = null;
+    for (const dir of ['DOCUMENTS', 'EXTERNAL', 'DATA']) {
+      try { await P.Filesystem.writeFile({ path: AUTO_DIR + '/' + name, data, directory: dir, encoding: 'utf8', recursive: true }); where = dir; break; } catch (e) { err = e; }
+    }
+    if (!where) { S.settings.lastAutoBackupError = String(err && err.message || err); save(); if (force) toast('Backup failed: ' + S.settings.lastAutoBackupError); return; }
+    S.settings.lastAutoBackup = { date: iso(), dir: where, name }; delete S.settings.lastAutoBackupError; save();
+    try { // keep the newest 8
+      const ls = await P.Filesystem.readdir({ path: AUTO_DIR, directory: where });
+      const files = (ls.files || []).map((f) => (typeof f === 'string' ? f : f.name)).filter((n) => /^honne-lift-backup-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort();
+      for (const f of files.slice(0, Math.max(0, files.length - 8))) await P.Filesystem.deleteFile({ path: AUTO_DIR + '/' + f, directory: where });
+    } catch (e) {}
+    if (force) toast('Backed up to ' + (where === 'DOCUMENTS' ? 'Documents/' : where === 'EXTERNAL' ? 'app storage/' : 'internal/') + AUTO_DIR);
+    if (tab === 'settings') render();
+  }
+
   async function exportData() {
     const name = 'honne-lift-backup-' + iso() + '.json';
     const data = JSON.stringify(Object.assign({ exportedAt: new Date().toISOString(), app: 'honne-lift' }, S), null, 2);
@@ -859,12 +967,26 @@
       case 'move-reset': setOverride(el.dataset.w, el.dataset.key, null); save(); closeSheet(); render(); break;
       case 'skip-item': setOverride(el.dataset.w, el.dataset.key, el.dataset.un ? null : 'skip'); save(); closeSheet(); render(); break;
       case 'log-cardio-any':
-        sheet(`<h2>Which session?</h2>${S.cardioPlan.sessions.map((x) => `<button class="btn ghost block" style="margin-bottom:8px" data-act="log-cardio-id" data-id="${x.id}">${esc(x.name)}</button>`).join('')}<button class="btn ghost block" data-act="close-sheet">Cancel</button>`); break;
+        sheet(`<h2>Which session?</h2>${S.cardioPlan.sessions.map((x) => `<button class="btn ghost block" style="margin-bottom:8px" data-act="log-cardio-id" data-id="${x.id}">${esc(x.name)}</button>`).join('')}<button class="btn ghost block" style="margin-bottom:8px" data-act="log-hike">Outdoor hike</button><button class="btn ghost block" data-act="close-sheet">Cancel</button>`); break;
       case 'log-cardio-id': cardioSheet(iso(), el.dataset.id); break;
+      case 'log-hike': cardioSheet(iso(), null, { id: '', week: cardioWeek(iso()), minutes: 180, benchmark: false, name: 'Outdoor hike', settings: 'Log distance and elevation gain from your watch or map.', notes: '', wISO: '', type: 'hike' }); setTimeout(() => { const b = document.querySelector('[data-act=c-type][data-t=hike]'); if (b) b.click(); }, 0); break;
       case 'save-cardio': {
         const m = num($('#c-min').value); if (!m) return toast('Enter minutes');
-        S.cardio.push({ id: uid(), date: $('#c-date').value || iso(), sessionId: $('#c-sid').value, name: $('#c-name').value, minutes: m, avgHr: num($('#c-hr').value), rpe: num($('#c-rpe').value), setting: $('#c-set').value.trim(), benchmark: !!$('#c-bench').value, planWeek: $('#c-pw').value || (($('#c-sid').value) ? weekStart($('#c-date').value || iso()) : '') });
+        const ty = $('#c-type').value;
+        const rec = { id: uid(), date: $('#c-date').value || iso(), sessionId: $('#c-sid').value, name: $('#c-name').value, minutes: m, avgHr: num($('#c-hr').value), rpe: num($('#c-rpe').value), benchmark: !!$('#c-bench').value, planWeek: $('#c-pw').value || (($('#c-sid').value) ? weekStart($('#c-date').value || iso()) : ''), type: ty };
+        if (ty === 'treadmill') Object.assign(rec, { incline: num($('#c-inc').value), speed: num($('#c-spd').value), packKg: num($('#c-pack1').value) });
+        if (ty === 'stairs') Object.assign(rec, { floors: num($('#c-floors').value), level: num($('#c-level').value), packKg: num($('#c-pack2').value) });
+        if (ty === 'hike') Object.assign(rec, { distKm: num($('#c-dist').value), gainM: num($('#c-gain').value), packKg: num($('#c-pack3').value) });
+        rec.vert = vertOf(Object.assign({}, rec, { vert: null }));
+        rec.setting = cardioSummary(rec);
+        S.cardio.push(rec);
         save(); closeSheet(); render(); toast('Cardio logged'); break;
+      }
+      case 'c-type': {
+        const t = el.dataset.t; $('#c-type').value = t;
+        document.querySelectorAll('[data-act=c-type]').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+        document.querySelectorAll('.cf').forEach((g) => { g.hidden = !g.classList.contains('cf-' + t); });
+        break;
       }
       case 'del-cardio': S.cardio = S.cardio.filter((x) => x.id !== el.dataset.id); save(); render(); break;
       case 'add-body': addBodySheet(); break;
@@ -875,6 +997,7 @@
       }
       case 'del-body': S.body = S.body.filter((b) => b.id !== el.dataset.id); save(); render(); break;
       case 'add-goal': addGoalSheet(); break;
+      case 'edit-trips': editTripsSheet(); break;
       case 'save-goal': { const w = num($('#g-w').value), r = num($('#g-r').value); if (!w || !r) return toast('Enter weight and reps'); S.goals.lifts.push({ name: $('#g-name').value, weight: w, reps: r }); save(); closeSheet(); render(); break; }
       case 'del-goal': S.goals.lifts.splice(+el.dataset.i, 1); save(); render(); break;
       case 'edit-program': editProgramSheet(0); sheetOnClose = render; break;
@@ -885,10 +1008,12 @@
       case 'import-program': pickFile(importProgram); break;
       case 'export': exportData(); break;
       case 'import': pickFile(importBackup); break;
-      case 'confirm-restore': if (pendingRestore) { const o = pendingRestore; delete o.exportedAt; delete o.app; S = Object.assign(defaults(), o); pendingRestore = null; save(); closeSheet(); render(); toast('Backup restored'); } break;
+      case 'confirm-restore': if (pendingRestore) { const o = pendingRestore; delete o.exportedAt; delete o.app; delete o.auto; S = Object.assign(defaults(), o); pendingRestore = null; save(); closeSheet(); render(); toast('Backup restored'); } break;
       case 'wipe': sheet(`<h2>Erase all data?</h2><p>Type ERASE to confirm. Export a backup first if you might want it.</p><input type="text" id="wipe-txt"><div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn danger grow" data-act="wipe-now">Erase</button></div>`); break;
       case 'wipe-now': if ($('#wipe-txt').value === 'ERASE') { S = defaults(); save(); closeSheet(); render(); toast('Erased'); } else toast('Type ERASE to confirm'); break;
       case 'check-update': checkUpdate(true); break;
+      case 'backup-now': autoBackup(true); break;
+      case 'apply-update': if (pendingBundle && P.CapacitorUpdater) { if (S.active) { toast('Session in progress: it stays saved'); } save(); P.CapacitorUpdater.set({ id: pendingBundle.id }).catch((e) => toast('Apply failed: ' + e.message)); } break;
       case 'theme': S.settings.theme = el.dataset.t; save(); applyTheme(); render(); break;
       case 'close-sheet': closeSheet(); break;
     }
@@ -898,6 +1023,10 @@
   function onInput(ev) {
     const t = ev.target;
     if (t.dataset.f && S.active) { const s = S.active.entries[+t.dataset.ei].sets[+t.dataset.si]; s[t.dataset.f] = t.value; save(); return; }
+    if (t.dataset.trip != null) {
+      S.trips = S.trips || JSON.parse(JSON.stringify(DEFAULT_TRIPS));
+      const tr = S.trips[+t.dataset.trip]; if (t.value) { tr.date = t.value; tr.set = true; } save(); return;
+    }
     if (t.dataset.set) {
       const [obj, key] = t.dataset.set.split('.');
       S[obj][key] = t.type === 'number' ? num(t.value) : t.value; save(); return;
@@ -919,6 +1048,7 @@
 
   // ---------- live updates (web bundle, Capgo updater in manual mode) ----------
   let updateNote = '';
+  let pendingBundle = null;
   async function checkUpdate(manual) {
     if (!native || !P.CapacitorUpdater || !window.UPDATE_URL) { if (manual) toast('Updates work in the installed app only'); return; }
     try {
@@ -932,24 +1062,31 @@
         if (manual || !localStorage.getItem('apk-nag-' + m.version)) { toast('New APK needed for ' + m.version); localStorage.setItem('apk-nag-' + m.version, '1'); }
         return;
       }
-      if (localStorage.getItem('staged-version') === m.version) { updateNote = 'Update ' + m.version + ' applies when you next reopen the app'; if (manual) toast(updateNote); return; }
-      if (manual) toast('Downloading ' + m.version + '…');
-      const b = await P.CapacitorUpdater.download({ url: m.url, version: m.version, checksum: m.checksum });
+      let b = null;
+      try { const ls = await P.CapacitorUpdater.list(); b = ((ls && ls.bundles) || []).find((x) => x.version === m.version && (x.status === 'success' || x.status === 'pending')) || null; } catch (e) {}
+      if (!b) { if (manual) toast('Downloading ' + m.version + '…'); b = await P.CapacitorUpdater.download({ url: m.url, version: m.version, checksum: m.checksum }); }
+      pendingBundle = { id: b.id, version: m.version };
+      if (!S.active && !$('#sheet')) {
+        // apply right away: reloads the app into the new version (data is untouched)
+        toast('Updating to ' + m.version + '…');
+        await new Promise((r) => setTimeout(r, 800));
+        await P.CapacitorUpdater.set({ id: b.id });
+        return;
+      }
       await P.CapacitorUpdater.next({ id: b.id });
-      localStorage.setItem('staged-version', m.version);
-      updateNote = 'Update ' + m.version + ' downloaded. It applies when you next reopen the app';
-      toast('Update ready. Reopen the app to apply');
+      updateNote = 'Update ' + m.version + ' is ready. It applies after this session, or tap Apply now';
+      toast('Update ready');
     } catch (e) { updateNote = 'Update check failed: ' + (e && e.message ? e.message : e); if (manual) toast(updateNote); }
     if (tab === 'settings') render();
   }
   if (native && P.CapacitorUpdater) {
     P.CapacitorUpdater.notifyAppReady().catch(() => {});
-    if (localStorage.getItem('staged-version') === window.APP_VERSION) localStorage.removeItem('staged-version');
     setTimeout(() => checkUpdate(false), 3000);
-    if (P.App && P.App.addListener) P.App.addListener('resume', () => checkUpdate(false));
+    if (P.App && P.App.addListener) P.App.addListener('resume', () => { checkUpdate(false); autoBackup(false); });
   }
 
   applyTheme();
+  setTimeout(() => autoBackup(false), 1500);
   window.__honne = { get state() { return S; }, render, importProgram, setTab: (t) => { tab = t; render(); } };
   render();
 })();
