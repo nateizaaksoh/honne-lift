@@ -23,13 +23,15 @@
       body: [],
       active: null,
       goals: { bfTarget: 13.5, targetDate: '2027-06-30', startBf: 20, startWeight: 67, lifts: [] },
-      profile: { height: 174, sex: 'm' }
+      profile: { height: 174, sex: 'm' },
+      settings: { theme: 'system' }
     };
   }
   let S;
   try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || 'null') || {}); }
   catch (e) { S = defaults(); }
   if (!S.cardio) S.cardio = [];
+  if (!S.settings) S.settings = { theme: 'system' };
   if (!S.cardioPlan && window.DEFAULT_CARDIO) S.cardioPlan = JSON.parse(JSON.stringify(window.DEFAULT_CARDIO));
   function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
@@ -80,9 +82,27 @@
     settings: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
-    x: '<path d="M18 6 6 18M6 6l12 12"/>'
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
+    play: '<path d="M6 3l14 9-14 9z"/>',
+    timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M10 2h4"/>'
   };
   const icon = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24">${ICON[n]}</svg>`;
+
+  // ---------- theme ----------
+  const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function applyTheme() {
+    const pref = (S.settings && S.settings.theme) || 'system';
+    const dark = pref === 'dark' || (pref === 'system' && mq && mq.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    const bg = dark ? '#151311' : '#f5f0e8';
+    const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = bg;
+    try {
+      const SB = window.capacitorExports && window.capacitorExports.SystemBars;
+      if (native && SB && SB.setStyle) SB.setStyle({ style: dark ? 'DARK' : 'LIGHT' });
+    } catch (e) {}
+  }
+  if (mq && mq.addEventListener) mq.addEventListener('change', () => { applyTheme(); render(); });
 
   // ---------- program helpers ----------
   function blockWeek(dateISO) {
@@ -246,22 +266,24 @@
     let g = '';
     for (let i = 0; i <= 3; i++) {
       const yv = y0 + ((y1 - y0) * i) / 3, yy = Y(yv);
-      g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="rgba(91,85,77,0.18)" stroke-width="1"/>`;
-      g += `<text x="${L - 8}" y="${yy + 4}" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="#5b554d">${r1(yv)}</text>`;
+      g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--hair)" stroke-width="1"/>`;
+      g += `<text x="${L - 8}" y="${yy + 4}" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="var(--ink-mute)">${r1(yv)}</text>`;
     }
     const d0 = new Date(x0), d1 = new Date(x1);
-    g += `<text x="${L}" y="${H - 8}" font-family="JetBrains Mono" font-size="11" fill="#5b554d">${d0.getDate()} ${MONTHS[d0.getMonth()]}</text>`;
-    g += `<text x="${W - R}" y="${H - 8}" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="#5b554d">${d1.getDate()} ${MONTHS[d1.getMonth()]}</text>`;
+    g += `<text x="${L}" y="${H - 8}" font-family="JetBrains Mono" font-size="11" fill="var(--ink-mute)">${d0.getDate()} ${MONTHS[d0.getMonth()]}</text>`;
+    g += `<text x="${W - R}" y="${H - 8}" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="var(--ink-mute)">${d1.getDate()} ${MONTHS[d1.getMonth()]}</text>`;
     if (opts.goal) {
       const gy = Y(opts.goal.y);
-      g += `<line x1="${L}" x2="${W - R}" y1="${gy}" y2="${gy}" stroke="#5fa898" stroke-width="1.5" stroke-dasharray="4 4"/>`;
-      g += `<text x="${W - R}" y="${gy - 6}" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="#5fa898">${esc(opts.goal.label)}</text>`;
+      g += `<line x1="${L}" x2="${W - R}" y1="${gy}" y2="${gy}" stroke="var(--teal-deep)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+      g += `<text x="${W - R}" y="${gy - 6}" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="var(--teal-deep)">${esc(opts.goal.label)}</text>`;
     }
     series.forEach((s) => {
       const pts = s.points.slice().sort((a, b) => a.x - b.x);
       if (pts.length > 1) g += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-linejoin="round" stroke-linecap="round" points="${pts.map((p) => X(p.x) + ',' + Y(p.y)).join(' ')}"/>`;
-      if (s.dots !== false) pts.forEach((p) => { g += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.pr ? 5 : 3}" fill="${p.pr ? '#a8f0e0' : s.color}" stroke="${p.pr ? '#1a1816' : 'none'}" stroke-width="1.25"/>`; });
+      if (s.dots !== false) pts.forEach((p) => { g += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.pr ? 5 : 3}" fill="${p.pr ? 'var(--teal)' : s.color}" stroke="${p.pr ? 'var(--ink)' : 'none'}" stroke-width="1.25"/>`; });
     });
+    const cs = getComputedStyle(document.documentElement);
+    g = g.replace(/var\((--[\w-]+)\)/g, (_, v) => cs.getPropertyValue(v).trim() || '#888');
     return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
   }
   const ts = (s) => parseISO(s).getTime();
@@ -336,6 +358,7 @@
     const a = S.active; const mins = Math.round((Date.now() - a.startedAt) / 60000);
     let h = `<span class="eyebrow">Week ${a.week} · ${mins} min in</span><h1>${esc(a.dayName)}</h1>`;
     if (S.program.progression) h += `<details class="card paper small" style="margin-top:8px"><summary class="eyebrow" style="margin:0;cursor:pointer">How to progress</summary><p style="margin:8px 0 0">${esc(S.program.progression)}</p></details>`;
+    h += timerPresets();
     const wn = S.program.weekNotes && S.program.weekNotes[String(a.week)];
     if (wn) h += `<p class="lede small">${esc(wn)}</p>`;
     a.entries.forEach((e, ei) => {
@@ -354,11 +377,11 @@
           <button class="tick" data-act="tick" data-ei="${ei}" data-si="${si}" aria-label="Done">${icon('check')}</button></div>`;
         if (s.prev) h += `<div class="set-row" style="margin-top:-6px"><span></span><span class="prev">last: ${kg(num(s.prev.w))} × ${s.prev.r}${s.prev.rpe ? ' @' + s.prev.rpe : ''}</span></div>`;
       });
-      h += `<div class="row" style="gap:16px;margin-top:4px"><button class="link" data-act="add-set" data-ei="${ei}">+ Add set</button>${e.sets.length > 1 ? `<button class="link" data-act="del-set" data-ei="${ei}" style="color:#5b554d">− Remove set</button>` : ''}</div></div>`;
+      h += `<div class="row" style="gap:16px;margin-top:4px"><button class="link" data-act="add-set" data-ei="${ei}">+ Add set</button>${e.sets.length > 1 ? `<button class="link" data-act="del-set" data-ei="${ei}" style="color:var(--ink-mute)">− Remove set</button>` : ''}</div></div>`;
     });
     h += `<button class="btn ghost block" data-act="add-ex" style="margin-bottom:24px">${icon('plus')} Add exercise</button>`;
     h += `<button class="btn primary block" data-act="finish">Finish session</button>`;
-    h += `<div style="text-align:center;margin-top:16px"><button class="link" data-act="discard" style="color:#b8624e">Discard session</button></div>`;
+    h += `<div style="text-align:center;margin-top:16px"><button class="link" data-act="discard" style="color:var(--danger)">Discard session</button></div>`;
     return h;
   }
 
@@ -394,7 +417,7 @@
     h += `<div class="card"><div class="stats" style="margin-bottom:12px"><div class="stat"><span class="v">${r1(best)}</span><span class="l">Best e1RM</span></div>
       <div class="stat"><span class="v">${best > first ? '+' : ''}${r1(best - first)}</span><span class="l">Since start</span></div>
       <div class="stat"><span class="v">${ser.length}</span><span class="l">Sessions</span></div></div>
-      ${lineChart([{ points: pts, color: '#1a1816' }])}</div>`;
+      ${lineChart([{ points: pts, color: 'var(--ink)' }])}</div>`;
     h += `<div class="card paper">${ser.slice().reverse().slice(0, 12).map((p) => `<div class="list-item small"><span class="num">${fmtDate(p.date)}</span><span class="num">${kg(p.top.w)} × ${p.top.r}${p.top.rpe ? ' @' + p.top.rpe : ''}</span><span class="num mute">e1RM ${r1(p.e1rm)}</span></div>`).join('')}</div>`;
     h += `<div class="section"><span class="eyebrow">Sessions</span>${sortedSessions().reverse().slice(0, 30).map(sessionSummary).join('')}</div>`;
     h += viewCardioHistory();
@@ -410,9 +433,9 @@
     const wks = [];
     for (let k = 7; k >= 0; k--) { const st = new Date(mon); st.setDate(st.getDate() - 7 * k); const s0 = iso(st); wks.push(cs.filter((x) => { const d = daysBetween(s0, x.date); return d >= 0 && d < 7; }).reduce((a, x) => a + (num(x.minutes) || 0), 0)); }
     const mx = Math.max(60, ...wks);
-    h += `<div class="row" style="align-items:flex-end;height:90px;gap:6px">${wks.map((m) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${(m / mx) * 62 + 2}px;background:#5fa898;border-radius:2px"></div><span class="num" style="font-size:10px;color:#5b554d">${m}</span></div>`).join('')}</div></div>`;
-    if (bench.length) h += `<div class="card"><span class="eyebrow">Climb test · avg HR (lower is fitter)</span>${lineChart([{ points: bench.map((b) => ({ x: ts(b.date), y: num(b.avgHr) })), color: '#1a1816' }])}</div>`;
-    h += `<div class="card paper">${cs.slice().reverse().slice(0, 20).map((x) => `<div class="list-item small"><span class="num">${fmtDate(x.date, true)}</span><span class="grow">${esc(x.name)}</span><span class="num mute">${x.minutes}′${x.avgHr ? ' · ' + x.avgHr : ''}</span><button class="link" data-act="del-cardio" data-id="${x.id}" style="color:#5b554d">${icon('x')}</button></div>`).join('')}</div></div>`;
+    h += `<div class="row" style="align-items:flex-end;height:90px;gap:6px">${wks.map((m) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${(m / mx) * 62 + 2}px;background:var(--teal-deep);border-radius:2px"></div><span class="num" style="font-size:10px;color:var(--ink-mute)">${m}</span></div>`).join('')}</div></div>`;
+    if (bench.length) h += `<div class="card"><span class="eyebrow">Climb test · avg HR (lower is fitter)</span>${lineChart([{ points: bench.map((b) => ({ x: ts(b.date), y: num(b.avgHr) })), color: 'var(--ink)' }])}</div>`;
+    h += `<div class="card paper">${cs.slice().reverse().slice(0, 20).map((x) => `<div class="list-item small"><span class="num">${fmtDate(x.date, true)}</span><span class="grow">${esc(x.name)}</span><span class="num mute">${x.minutes}′${x.avgHr ? ' · ' + x.avgHr : ''}</span><button class="link" data-act="del-cardio" data-id="${x.id}" style="color:var(--ink-mute)">${icon('x')}</button></div>`).join('')}</div></div>`;
     return h;
   }
 
@@ -433,10 +456,10 @@
     const sb = sortedBody();
     const wPts = sb.filter((b) => num(b.weight) != null).map((b) => ({ x: ts(b.date), y: num(b.weight) }));
     const avgPts = wPts.map((p) => ({ x: p.x, y: r1(avgWeight(7, iso(new Date(p.x)))) }));
-    h += `<div class="card"><span class="eyebrow">Weight · 7-day average in teal</span>${lineChart([{ points: wPts, color: '#c8c0b4', width: 1 }, { points: avgPts, color: '#5fa898', dots: false, width: 2.5 }])}</div>`;
+    h += `<div class="card"><span class="eyebrow">Weight · 7-day average in teal</span>${lineChart([{ points: wPts, color: 'var(--chart-faint)', width: 1 }, { points: avgPts, color: 'var(--teal-deep)', dots: false, width: 2.5 }])}</div>`;
     const bfPts = sb.filter((b) => bfOf(b) != null).map((b) => ({ x: ts(b.date), y: r1(bfOf(b)) }));
-    h += `<div class="card"><span class="eyebrow">Body fat %</span>${lineChart([{ points: bfPts, color: '#1a1816' }], { goal: { y: S.goals.bfTarget, x: ts(S.goals.targetDate), label: 'Goal ' + S.goals.bfTarget + '%' } })}</div>`;
-    h += `<div class="section"><span class="eyebrow">Entries</span><div class="card paper">${sb.slice().reverse().slice(0, 40).map((b) => `<div class="list-item small"><span class="num">${fmtDate(b.date, true)}</span><span class="num">${b.weight ? kg(num(b.weight)) + ' kg' : ''}${b.waist ? ' · ' + b.waist + ' cm' : ''}${bfOf(b) != null ? ' · ' + r1(bfOf(b)) + '%' : ''}</span><button class="link" data-act="del-body" data-id="${b.id}" style="color:#5b554d">${icon('x', 'icon')}</button></div>`).join('') || '<div class="empty small">No entries yet.</div>'}</div></div>`;
+    h += `<div class="card"><span class="eyebrow">Body fat %</span>${lineChart([{ points: bfPts, color: 'var(--ink)' }], { goal: { y: S.goals.bfTarget, x: ts(S.goals.targetDate), label: 'Goal ' + S.goals.bfTarget + '%' } })}</div>`;
+    h += `<div class="section"><span class="eyebrow">Entries</span><div class="card paper">${sb.slice().reverse().slice(0, 40).map((b) => `<div class="list-item small"><span class="num">${fmtDate(b.date, true)}</span><span class="num">${b.weight ? kg(num(b.weight)) + ' kg' : ''}${b.waist ? ' · ' + b.waist + ' cm' : ''}${bfOf(b) != null ? ' · ' + r1(bfOf(b)) + '%' : ''}</span><button class="link" data-act="del-body" data-id="${b.id}" style="color:var(--ink-mute)">${icon('x', 'icon')}</button></div>`).join('') || '<div class="empty small">No entries yet.</div>'}</div></div>`;
     return h;
   }
 
@@ -473,7 +496,7 @@
       const goal = e1rm(l.weight, l.reps), best = bestE1rm(l.name); const p = Math.min(1, best / goal);
       h += `<div class="card"><div class="card-head"><h3>${esc(l.name)}</h3><span class="num">${kg(l.weight)} × ${l.reps}</span></div>
         <div class="num small mute">Best e1RM ${r1(best) || '—'} of ${r1(goal)} needed${best >= goal ? ' · reached' : ''}</div><div class="bar"><i style="width:${p * 100}%"></i></div>
-        <div style="text-align:right;margin-top:8px"><button class="link" data-act="del-goal" data-i="${i}" style="color:#5b554d">Remove</button></div></div>`;
+        <div style="text-align:right;margin-top:8px"><button class="link" data-act="del-goal" data-i="${i}" style="color:var(--ink-mute)">Remove</button></div></div>`;
     });
     h += `</div>`;
 
@@ -481,7 +504,7 @@
     const weeks = []; const mon = new Date(); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
     for (let k = 7; k >= 0; k--) { const st = new Date(mon); st.setDate(st.getDate() - 7 * k); const s0 = iso(st); const n = S.sessions.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; const c = S.cardio.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; weeks.push({ s0, n, c }); }
     const per = S.program.days.length || 3;
-    h += `<div class="section"><span class="eyebrow">Sessions per week · last 8 weeks</span><div class="card"><div class="row" style="align-items:flex-end;height:80px;gap:6px">${weeks.map((w) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${Math.min(1, w.n / per) * 56 + 2}px;background:${w.n >= per ? '#5fa898' : '#c8c0b4'};border-radius:2px"></div><span class="num" style="font-size:10px;color:#5b554d">${w.n}${S.cardioPlan ? '+' + w.c : ''}</span></div>`).join('')}</div>${S.cardioPlan ? '<p class="num small mute" style="margin:8px 0 0">Lifting + cardio sessions</p>' : ''}</div></div>`;
+    h += `<div class="section"><span class="eyebrow">Sessions per week · last 8 weeks</span><div class="card"><div class="row" style="align-items:flex-end;height:80px;gap:6px">${weeks.map((w) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${Math.min(1, w.n / per) * 56 + 2}px;background:${w.n >= per ? 'var(--teal-deep)' : 'var(--chart-faint)'};border-radius:2px"></div><span class="num" style="font-size:10px;color:var(--ink-mute)">${w.n}${S.cardioPlan ? '+' + w.c : ''}</span></div>`).join('')}</div>${S.cardioPlan ? '<p class="num small mute" style="margin:8px 0 0">Lifting + cardio sessions</p>' : ''}</div></div>`;
     return h;
   }
 
@@ -504,10 +527,12 @@
       <div class="grid2"><label class="field"><span>Start body fat %</span><input type="number" step="0.5" data-set="goals.startBf" value="${g.startBf}"></label>
       <label class="field"><span>Target date</span><input type="date" data-set="goals.targetDate" value="${g.targetDate}"></label></div>
       <label class="field"><span>Block start date (week 1)</span><input type="date" data-set="program.startDate" value="${p.startDate || ''}"></label></div>`;
+    const th = S.settings.theme || 'system';
+    h += `<div class="card"><span class="eyebrow">Appearance</span><div class="seg">${['system', 'light', 'dark'].map((t) => `<button class="${t === th ? 'on' : ''}" data-act="theme" data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div><p class="small mute" style="margin:8px 0 0">System follows your phone's dark mode setting.</p></div>`;
     h += `<div class="card"><span class="eyebrow">Your data</span><p class="small">Everything lives on this phone. Export a backup after big sessions, and before changing phones or reinstalling.</p>
       <div class="row wrap"><button class="btn primary sm" data-act="export">Export backup</button><button class="btn ghost sm" data-act="import">Restore backup</button></div>
       <p class="num small mute" style="margin-top:12px">${S.sessions.length} sessions · ${S.body.length} weigh-ins</p></div>`;
-    h += `<div style="text-align:center;margin-top:24px"><button class="link" data-act="wipe" style="color:#b8624e">Erase all data</button></div>`;
+    h += `<div style="text-align:center;margin-top:24px"><button class="link" data-act="wipe" style="color:var(--danger)">Erase all data</button></div>`;
     h += `<div class="card" style="margin-top:24px"><span class="eyebrow">Updates</span><p class="small" style="margin-bottom:12px">The app checks for updates each time it opens and installs them on the next launch.${updateNote ? '<br><span class="mute">' + esc(updateNote) + '</span>' : ''}</p><button class="btn ghost sm" data-act="check-update">Check now</button></div>`;
     h += `<p class="num small mute" style="text-align:center;margin-top:24px">HONNE Lift v${window.APP_VERSION || '1.0'} · native ${window.NATIVE_VERSION || 1}</p>`;
     return h;
@@ -525,7 +550,7 @@
         <label class="field"><span>RPE</span><input type="number" step="0.5" data-pe="rpe" data-d="${dayIdx}" data-e="${ei}" value="${e.rpe}"></label>
         <label class="field"><span>Rest s</span><input type="number" step="15" data-pe="rest" data-d="${dayIdx}" data-e="${ei}" value="${e.rest}"></label>
         <label class="field"><span>+kg</span><input type="number" step="0.25" data-pe="increment" data-d="${dayIdx}" data-e="${ei}" value="${e.increment}"></label></div>
-        <div class="row between"><div class="row">${ei > 0 ? `<button class="link" data-act="pe-up" data-d="${dayIdx}" data-e="${ei}">Move up</button>` : ''}</div><button class="link" data-act="pe-del" data-d="${dayIdx}" data-e="${ei}" style="color:#b8624e">Remove</button></div></div>`).join('')}
+        <div class="row between"><div class="row">${ei > 0 ? `<button class="link" data-act="pe-up" data-d="${dayIdx}" data-e="${ei}">Move up</button>` : ''}</div><button class="link" data-act="pe-del" data-d="${dayIdx}" data-e="${ei}" style="color:var(--danger)">Remove</button></div></div>`).join('')}
       <button class="btn ghost block" data-act="pe-add" data-d="${dayIdx}">${icon('plus')} Add exercise</button>
       <p class="small mute" style="margin-top:12px">Per-week RPE and set overrides from an imported program are kept for exercises you do not rename. Changes apply from the next session you start.</p>
       <button class="btn primary block" data-act="close-sheet" style="margin-top:16px">Done</button>`);
@@ -547,20 +572,27 @@
 
   // ---------- timer ----------
   function startTimer(sec, label) {
-    timer = { end: Date.now() + sec * 1000, total: sec, label, fired: false };
+    timer = { end: Date.now() + sec * 1000, total: sec, label: label || 'Rest', fired: false, paused: false, left: sec };
     if (!timerTick) timerTick = setInterval(drawTimer, 250);
     drawTimer();
   }
-  function stopTimer() { timer = null; if (timerTick) clearInterval(timerTick); timerTick = null; const el = $('#timer'); if (el) el.remove(); }
+  function stopTimer() { timer = null; if (timerTick) clearInterval(timerTick); timerTick = null; const el = $('#timer'); if (el) el.remove(); document.body.classList.remove('timer-on'); }
+  function timerLeft() { return timer.paused ? timer.left : Math.round((timer.end - Date.now()) / 1000); }
   function drawTimer() {
     if (!timer) return;
     let el = $('#timer');
-    if (!el) { el = document.createElement('div'); el.id = 'timer'; el.className = 'timer'; document.body.appendChild(el); el.addEventListener('click', onClick); }
-    const left = Math.round((timer.end - Date.now()) / 1000);
-    if (left <= 0 && !timer.fired) { timer.fired = true; buzz(600); beep(); }
+    if (!el) { el = document.createElement('div'); el.id = 'timer'; el.className = 'timer'; document.body.appendChild(el); document.body.classList.add('timer-on'); }
+    const left = timerLeft();
+    if (left <= 0 && !timer.fired && !timer.paused) { timer.fired = true; buzz(600); setTimeout(() => buzz(600), 900); beep(); }
     el.className = 'timer' + (left <= 0 ? ' over' : '');
     const t = left >= 0 ? fmtRest(left) : '+' + fmtRest(-left);
-    el.innerHTML = `<span class="t">${t}</span><span class="grow small" style="opacity:.7">${left > 0 ? 'Rest · ' + esc(timer.label) : 'Go'}</span><button data-act="t-add">+30s</button><button data-act="t-stop">Skip</button>`;
+    const pct = timer.total ? Math.max(0, Math.min(1, left / timer.total)) : 0;
+    el.innerHTML = `<div class="tbar" style="width:${pct * 100}%"></div><span class="t">${t}</span><span class="grow small tl">${left > 0 ? (timer.paused ? 'Paused · ' : '') + esc(timer.label) : 'Go — next set'}</span>
+      <button data-act="t-sub" aria-label="Minus 15 seconds">−15</button><button data-act="t-add" aria-label="Plus 30 seconds">+30</button>
+      <button data-act="t-pause" aria-label="${timer.paused ? 'Resume' : 'Pause'}">${timer.paused ? icon('play', 'icon ti') : icon('pause', 'icon ti')}</button><button data-act="t-stop" aria-label="Stop">${icon('x', 'icon ti')}</button>`;
+  }
+  function timerPresets() {
+    return `<div class="row wrap tpre"><span class="eyebrow" style="margin:0 4px 0 0">Rest timer</span>${[60, 90, 120, 180].map((s) => `<button class="chip" data-act="t-start" data-s="${s}">${s < 120 ? s + 's' : s / 60 + ' min'}</button>`).join('')}</div>`;
   }
 
   // ---------- render ----------
@@ -657,7 +689,10 @@
       case 'finish-now': closeSheet(true); finishSession(); break;
       case 'discard': sheet(`<h2>Discard this session?</h2><p>Nothing from it will be saved.</p><div class="row"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn danger grow" data-act="discard-now">Discard</button></div>`); break;
       case 'discard-now': S.active = null; stopTimer(); save(); closeSheet(); render(); break;
-      case 't-add': if (timer) { timer.end += 30000; timer.fired = false; drawTimer(); } break;
+      case 't-add': if (timer) { if (timer.paused) timer.left += 30; else timer.end += 30000; timer.total += 30; timer.fired = timerLeft() <= 0 && timer.fired; drawTimer(); } break;
+      case 't-sub': if (timer) { if (timer.paused) timer.left = Math.max(0, timer.left - 15); else timer.end -= 15000; drawTimer(); } break;
+      case 't-pause': if (timer) { if (timer.paused) { timer.end = Date.now() + timer.left * 1000; timer.paused = false; } else { timer.left = Math.max(0, timerLeft()); timer.paused = true; } drawTimer(); } break;
+      case 't-start': startTimer(+el.dataset.s, 'Rest'); break;
       case 't-stop': stopTimer(); break;
       case 'session': showSession(el.dataset.id); break;
       case 'del-session': sheet(`<h2>Delete this session?</h2><p>This cannot be undone unless you have a backup.</p><div class="row"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn danger grow" data-act="del-session-now" data-id="${el.dataset.id}">Delete</button></div>`); break;
@@ -695,6 +730,7 @@
       case 'wipe': sheet(`<h2>Erase all data?</h2><p>Type ERASE to confirm. Export a backup first if you might want it.</p><input type="text" id="wipe-txt"><div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn danger grow" data-act="wipe-now">Erase</button></div>`); break;
       case 'wipe-now': if ($('#wipe-txt').value === 'ERASE') { S = defaults(); save(); closeSheet(); render(); toast('Erased'); } else toast('Type ERASE to confirm'); break;
       case 'check-update': checkUpdate(true); break;
+      case 'theme': S.settings.theme = el.dataset.t; save(); applyTheme(); render(); break;
       case 'close-sheet': closeSheet(); break;
     }
   }
@@ -754,6 +790,7 @@
     if (P.App && P.App.addListener) P.App.addListener('resume', () => checkUpdate(false));
   }
 
+  applyTheme();
   window.__honne = { get state() { return S; }, render, importProgram, setTab: (t) => { tab = t; render(); } };
   render();
 })();
