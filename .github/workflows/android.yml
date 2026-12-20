@@ -33,10 +33,14 @@ jobs:
           sed -i "s/window.APP_VERSION = '[^']*'/window.APP_VERSION = '${VERSION_NAME}'/" www/index.html
           npx cap sync android
 
-      - name: Decode keystore
+      - name: Set up signing key
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Add the KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD repo secrets (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
           echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.jks
           echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
 
