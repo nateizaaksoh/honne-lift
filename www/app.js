@@ -17,6 +17,8 @@
     return {
       version: 1,
       program: JSON.parse(JSON.stringify(window.DEFAULT_PROGRAM)),
+      cardioPlan: window.DEFAULT_CARDIO ? JSON.parse(JSON.stringify(window.DEFAULT_CARDIO)) : null,
+      cardio: [],
       sessions: [],
       body: [],
       active: null,
@@ -27,6 +29,8 @@
   let S;
   try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || 'null') || {}); }
   catch (e) { S = defaults(); }
+  if (!S.cardio) S.cardio = [];
+  if (!S.cardioPlan && window.DEFAULT_CARDIO) S.cardioPlan = JSON.parse(JSON.stringify(window.DEFAULT_CARDIO));
   function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
   let tab = 'today';
@@ -101,6 +105,45 @@
     const wd = new Date().getDay();
     for (let k = 1; k <= 7; k++) { const d = S.program.days.find((x) => x.weekday === (wd + k) % 7); if (d) return { day: d, inDays: k }; }
     return null;
+  }
+
+  // ---------- cardio helpers ----------
+  function cardioWeek(dateISO) {
+    const c = S.cardioPlan; if (!c || !c.startDate) return 1;
+    return Math.max(1, Math.min(c.weeks || 99, Math.floor(daysBetween(c.startDate, dateISO) / 7) + 1));
+  }
+  function cardioFor(dateISO) {
+    const c = S.cardioPlan; if (!c) return null;
+    const wd = parseISO(dateISO).getDay(); const s = c.sessions.find((x) => x.weekday === wd); if (!s) return null;
+    const wk = cardioWeek(dateISO);
+    const started = !c.startDate || daysBetween(c.startDate, dateISO) >= 0;
+    const mins = (s.minutesByWeek && s.minutesByWeek[wk - 1]) || s.minutes || 30;
+    const b = c.benchmark;
+    if (b && b.weeks && b.weeks.includes(wk) && wd === 3) return { session: s, week: wk, minutes: 30, benchmark: true, name: b.name, settings: b.protocol, notes: b.interpretation, started };
+    return { session: s, week: wk, minutes: mins, benchmark: false, name: s.name, settings: s.settings, notes: s.notes, started };
+  }
+  function cardioSheet(dateISO, sid) {
+    const plan = S.cardioPlan;
+    let c = cardioFor(dateISO);
+    if (sid && plan) { const s = plan.sessions.find((x) => x.id === sid); if (s && (!c || c.session.id !== sid)) { const wk = cardioWeek(dateISO); c = { session: s, week: wk, minutes: (s.minutesByWeek && s.minutesByWeek[wk - 1]) || 30, benchmark: false, name: s.name, settings: s.settings, notes: s.notes }; } }
+    const last = S.cardio.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).filter((x) => !c || x.sessionId === c.session.id).pop();
+    sheet(`<span class="eyebrow">${c ? (c.benchmark ? 'Benchmark' : 'Zone 2') + ' · week ' + c.week : 'Cardio'}</span><h2>${esc(c ? c.name : 'Cardio session')}</h2>
+      ${c && c.settings ? `<p class="small">${esc(c.settings)}</p>` : ''}${plan && plan.zone2 && !(c && c.benchmark) ? `<p class="small mute">${esc(plan.zone2)}</p>` : ''}
+      ${last ? `<p class="num small mute">Last: ${fmtDate(last.date)} · ${last.minutes} min${last.avgHr ? ' · ' + last.avgHr + ' bpm' : ''}${last.setting ? ' · ' + esc(last.setting) : ''}${last.rpe ? ' · RPE ' + last.rpe : ''}</p>` : ''}
+      <label class="field"><span>Date</span><input type="date" id="c-date" value="${dateISO}"></label>
+      <div class="grid3"><label class="field"><span>Minutes</span><input type="number" inputmode="numeric" id="c-min" value="${c ? c.minutes : 30}"></label>
+      <label class="field"><span>Avg HR</span><input type="number" inputmode="numeric" id="c-hr" placeholder="${c && c.benchmark ? 'min 10–30' : 'optional'}"></label>
+      <label class="field"><span>RPE</span><input type="number" inputmode="decimal" step="0.5" id="c-rpe" placeholder="${c && c.benchmark ? 'at end' : '3–4'}"></label></div>
+      <label class="field"><span>Incline / speed or level</span><input type="text" id="c-set" value="${esc(last && last.setting ? last.setting : '')}" placeholder="e.g. 12% · 5.0 km/h, or level 7"></label>
+      <input type="hidden" id="c-sid" value="${c ? c.session.id : ''}"><input type="hidden" id="c-bench" value="${c && c.benchmark ? '1' : ''}"><input type="hidden" id="c-name" value="${esc(c ? c.name : 'Cardio')}">
+      <div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn primary grow" data-act="save-cardio">Save</button></div>`);
+  }
+  function cardioCard(dateISO) {
+    const c = cardioFor(dateISO); if (!c || c.started === false) return '';
+    const done = S.cardio.find((x) => x.date === dateISO);
+    return `<div class="card"><div class="card-head"><h3>${esc(c.name)}</h3><span class="tag ${done ? 'sage' : ''}">${done ? 'Done' : c.benchmark ? 'Benchmark' : 'Zone 2'}</span></div>
+      <p class="small mute" style="margin:0 0 12px">${done ? done.minutes + ' min' + (done.avgHr ? ' · ' + done.avgHr + ' bpm' : '') + (done.rpe ? ' · RPE ' + done.rpe : '') : c.minutes + ' min · ' + esc(c.settings || '')}</p>
+      ${done ? '' : `<button class="btn primary block" data-act="log-cardio">Log cardio</button>`}</div>`;
   }
 
   // ---------- history helpers ----------
@@ -229,6 +272,7 @@
     const today = iso(), wk = blockWeek(today), sched = scheduledToday();
     const doneToday = S.sessions.find((s) => s.date === today);
     const nxt = nextScheduled();
+    const ctoday = cardioFor(today);
     const weekNote = S.program.weekNotes && S.program.weekNotes[String(wk)];
     const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     const thisWeek = S.sessions.filter((s) => daysBetween(iso(monday), s.date) >= 0).length;
@@ -236,8 +280,11 @@
     let h = `<span class="eyebrow">${fmtDate(today, true)} · Week ${wk} of ${S.program.weeks || '—'}</span>`;
     if (doneToday) h += `<h1>Session <em>done.</em></h1><p class="lede">${esc(doneToday.dayName)} logged. Next is ${nxt ? esc(nxt.day.name) + ' on ' + DAY_NAMES[nxt.day.weekday] : 'not scheduled'}.</p>`;
     else if (sched) h += `<h1>${esc(sched.name)} <em>today.</em></h1><p class="lede">${sched.exercises.length} exercises, about 60 minutes.</p>`;
-    else h += `<h1>Rest <em>day.</em></h1><p class="lede">${nxt ? 'Next is ' + esc(nxt.day.name) + ' on ' + DAY_NAMES[nxt.day.weekday] + '.' : ''} Hit your protein and steps.</p>`;
+    else h += `<h1>${ctoday && ctoday.started !== false ? (ctoday.benchmark ? 'Climb <em>test.</em>' : 'Zone 2 <em>today.</em>') : 'Rest <em>day.</em>'}</h1><p class="lede">${nxt ? 'Next is ' + esc(nxt.day.name) + ' on ' + DAY_NAMES[nxt.day.weekday] + '.' : ''} ${ctoday && ctoday.started !== false ? 'No lifting today.' : 'Hit your protein and steps.'}</p>`;
     if (weekNote) h += `<div class="card paper small"><span class="eyebrow">This week</span>${esc(weekNote)}</div>`;
+    const cnote = S.cardioPlan && S.cardioPlan.weekNotes && S.cardioPlan.weekNotes[String(cardioWeek(today))];
+    if (ctoday && ctoday.started !== false && cnote) h += `<div class="card paper small"><span class="eyebrow">Cardio this week</span>${esc(cnote)}</div>`;
+    h += cardioCard(today);
 
     h += `<div class="stats section" style="margin-top:0;margin-bottom:24px">
       <div class="stat"><span class="v">${thisWeek}/${S.program.days.length}</span><span class="l">This week</span></div>
@@ -258,6 +305,7 @@
     });
     const last = sortedSessions().pop();
     if (last) h += `<div class="section"><span class="eyebrow">Last session</span>${sessionSummary(last)}</div>`;
+    if (!ctoday && S.cardioPlan) h += `<div style="text-align:center;margin-top:8px"><button class="link" data-act="log-cardio-any">+ Log a cardio session</button></div>`;
     return h;
   }
 
@@ -337,7 +385,7 @@
   function viewHistory() {
     const names = allExerciseNames().filter((n) => exerciseSeries(n).length);
     let h = `<span class="eyebrow">Progress</span><h1>History</h1><p class="lede">Estimated 1RM per session (Epley). Teal dots are PRs.</p>`;
-    if (!names.length) return h + `<div class="empty">Log a session and your progress shows here.</div>`;
+    if (!names.length) return h + `<div class="empty">Log a session and your progress shows here.</div>` + viewCardioHistory();
     if (!histEx || !names.includes(histEx)) histEx = names[0];
     h += `<div class="chips">${names.map((n) => `<button class="chip ${n === histEx ? 'on' : ''}" data-act="hist-ex" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div>`;
     const ser = exerciseSeries(histEx);
@@ -349,6 +397,22 @@
       ${lineChart([{ points: pts, color: '#1a1816' }])}</div>`;
     h += `<div class="card paper">${ser.slice().reverse().slice(0, 12).map((p) => `<div class="list-item small"><span class="num">${fmtDate(p.date)}</span><span class="num">${kg(p.top.w)} × ${p.top.r}${p.top.rpe ? ' @' + p.top.rpe : ''}</span><span class="num mute">e1RM ${r1(p.e1rm)}</span></div>`).join('')}</div>`;
     h += `<div class="section"><span class="eyebrow">Sessions</span>${sortedSessions().reverse().slice(0, 30).map(sessionSummary).join('')}</div>`;
+    h += viewCardioHistory();
+    return h;
+  }
+
+  function viewCardioHistory() {
+    if (!S.cardio.length) return '';
+    const cs = S.cardio.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+    const bench = cs.filter((x) => x.benchmark && x.avgHr);
+    let h = `<div class="section"><span class="eyebrow">Cardio · minutes per week</span><div class="card">`;
+    const mon = new Date(); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    const wks = [];
+    for (let k = 7; k >= 0; k--) { const st = new Date(mon); st.setDate(st.getDate() - 7 * k); const s0 = iso(st); wks.push(cs.filter((x) => { const d = daysBetween(s0, x.date); return d >= 0 && d < 7; }).reduce((a, x) => a + (num(x.minutes) || 0), 0)); }
+    const mx = Math.max(60, ...wks);
+    h += `<div class="row" style="align-items:flex-end;height:90px;gap:6px">${wks.map((m) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${(m / mx) * 62 + 2}px;background:#5fa898;border-radius:2px"></div><span class="num" style="font-size:10px;color:#5b554d">${m}</span></div>`).join('')}</div></div>`;
+    if (bench.length) h += `<div class="card"><span class="eyebrow">Climb test · avg HR (lower is fitter)</span>${lineChart([{ points: bench.map((b) => ({ x: ts(b.date), y: num(b.avgHr) })), color: '#1a1816' }])}</div>`;
+    h += `<div class="card paper">${cs.slice().reverse().slice(0, 20).map((x) => `<div class="list-item small"><span class="num">${fmtDate(x.date, true)}</span><span class="grow">${esc(x.name)}</span><span class="num mute">${x.minutes}′${x.avgHr ? ' · ' + x.avgHr : ''}</span><button class="link" data-act="del-cardio" data-id="${x.id}" style="color:#5b554d">${icon('x')}</button></div>`).join('')}</div></div>`;
     return h;
   }
 
@@ -415,9 +479,9 @@
 
     // adherence: last 8 weeks
     const weeks = []; const mon = new Date(); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
-    for (let k = 7; k >= 0; k--) { const st = new Date(mon); st.setDate(st.getDate() - 7 * k); const s0 = iso(st); const n = S.sessions.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; weeks.push({ s0, n }); }
+    for (let k = 7; k >= 0; k--) { const st = new Date(mon); st.setDate(st.getDate() - 7 * k); const s0 = iso(st); const n = S.sessions.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; const c = S.cardio.filter((s) => { const d = daysBetween(s0, s.date); return d >= 0 && d < 7; }).length; weeks.push({ s0, n, c }); }
     const per = S.program.days.length || 3;
-    h += `<div class="section"><span class="eyebrow">Sessions per week · last 8 weeks</span><div class="card"><div class="row" style="align-items:flex-end;height:80px;gap:6px">${weeks.map((w) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${Math.min(1, w.n / per) * 56 + 2}px;background:${w.n >= per ? '#5fa898' : '#c8c0b4'};border-radius:2px"></div><span class="num" style="font-size:10px;color:#5b554d">${w.n}</span></div>`).join('')}</div></div></div>`;
+    h += `<div class="section"><span class="eyebrow">Sessions per week · last 8 weeks</span><div class="card"><div class="row" style="align-items:flex-end;height:80px;gap:6px">${weeks.map((w) => `<div class="grow" style="display:flex;flex-direction:column;align-items:center;gap:4px"><div style="width:100%;height:${Math.min(1, w.n / per) * 56 + 2}px;background:${w.n >= per ? '#5fa898' : '#c8c0b4'};border-radius:2px"></div><span class="num" style="font-size:10px;color:#5b554d">${w.n}${S.cardioPlan ? '+' + w.c : ''}</span></div>`).join('')}</div>${S.cardioPlan ? '<p class="num small mute" style="margin:8px 0 0">Lifting + cardio sessions</p>' : ''}</div></div>`;
     return h;
   }
 
@@ -432,7 +496,8 @@
     const g = S.goals, p = S.program;
     let h = `<span class="eyebrow">Setup</span><h1>Settings</h1>`;
     h += `<div class="card"><span class="eyebrow">Program</span><h3>${esc(p.name)}</h3><p class="small mute" style="margin:4px 0 12px">Starts ${p.startDate ? fmtDate(p.startDate) + ' ' + p.startDate.slice(0, 4) : '—'} · ${p.weeks || '—'} weeks · ${p.days.length} days</p>
-      <div class="row wrap"><button class="btn ghost sm" data-act="edit-program">Edit exercises</button><button class="btn ghost sm" data-act="import-program">Import program file</button></div></div>`;
+      <div class="row wrap"><button class="btn ghost sm" data-act="edit-program">Edit exercises</button><button class="btn ghost sm" data-act="import-program">Import program file</button></div>
+      ${S.cardioPlan ? `<hr class="rule" style="margin:16px 0"><span class="eyebrow">Cardio</span><h3>${esc(S.cardioPlan.name)}</h3><p class="small mute" style="margin:4px 0 0">${S.cardioPlan.sessions.map((x) => DAY_NAMES[x.weekday] + ' ' + esc(x.name)).join(' · ')}</p>` : ''}</div>`;
     h += `<div class="card"><span class="eyebrow">Profile and goal</span>
       <div class="grid2"><label class="field"><span>Height cm</span><input type="number" data-set="profile.height" value="${S.profile.height}"></label>
       <label class="field"><span>Goal body fat %</span><input type="number" step="0.5" data-set="goals.bfTarget" value="${g.bfTarget}"></label></div>
@@ -527,6 +592,7 @@
     return p && Array.isArray(p.days) && p.days.length && p.days.every((d) => d.id && d.name && Array.isArray(d.exercises) && d.exercises.every((e) => e.name));
   }
   function importProgram(obj) {
+    if (obj && obj.schema === 'honne-cardio/1' && Array.isArray(obj.sessions)) { S.cardioPlan = obj; save(); render(); return toast('Loaded ' + obj.name); }
     const p = obj.program && !obj.days ? obj.program : obj;
     if (!validProgram(p)) return toast('Not a program file');
     p.days.forEach((d) => { d.weekday = Number(d.weekday); d.exercises.forEach((e) => { ['sets', 'repMin', 'repMax', 'rpe', 'rest', 'increment'].forEach((k) => { if (e[k] != null) e[k] = Number(e[k]); }); }); });
@@ -596,6 +662,16 @@
       case 'del-session': sheet(`<h2>Delete this session?</h2><p>This cannot be undone unless you have a backup.</p><div class="row"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn danger grow" data-act="del-session-now" data-id="${el.dataset.id}">Delete</button></div>`); break;
       case 'del-session-now': S.sessions = S.sessions.filter((s) => s.id !== el.dataset.id); save(); closeSheet(); render(); break;
       case 'hist-ex': histEx = el.dataset.name; render(); break;
+      case 'log-cardio': cardioSheet(iso()); break;
+      case 'log-cardio-any':
+        sheet(`<h2>Which session?</h2>${S.cardioPlan.sessions.map((x) => `<button class="btn ghost block" style="margin-bottom:8px" data-act="log-cardio-id" data-id="${x.id}">${esc(x.name)}</button>`).join('')}<button class="btn ghost block" data-act="close-sheet">Cancel</button>`); break;
+      case 'log-cardio-id': cardioSheet(iso(), el.dataset.id); break;
+      case 'save-cardio': {
+        const m = num($('#c-min').value); if (!m) return toast('Enter minutes');
+        S.cardio.push({ id: uid(), date: $('#c-date').value || iso(), sessionId: $('#c-sid').value, name: $('#c-name').value, minutes: m, avgHr: num($('#c-hr').value), rpe: num($('#c-rpe').value), setting: $('#c-set').value.trim(), benchmark: !!$('#c-bench').value });
+        save(); closeSheet(); render(); toast('Cardio logged'); break;
+      }
+      case 'del-cardio': S.cardio = S.cardio.filter((x) => x.id !== el.dataset.id); save(); render(); break;
       case 'add-body': addBodySheet(); break;
       case 'save-body': {
         const e = { id: uid(), date: $('#b-date').value || iso(), weight: num($('#b-w').value), waist: num($('#b-waist').value), neck: num($('#b-neck').value), bf: num($('#b-bf').value) };
