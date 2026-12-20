@@ -153,3 +153,31 @@ details summary::-webkit-details-marker { display: none; }
 .timer .ti { width: 16px; height: 16px; }
 body.timer-on #app { padding-bottom: calc(var(--tab-h) + var(--safe-bottom) + 140px); }
 .tpre { margin: var(--sp-3) 0; gap: var(--sp-2); align-items: center; }
+
+/* Weekly calendar */
+.weeknav { margin: var(--sp-4) 0 var(--sp-3); }
+.weeknav .btn.sm { min-width: 44px; font-size: 18px; padding: 0; }
+.cal { display: flex; flex-direction: column; gap: 2px; }
+.cal-day { display: flex; gap: var(--sp-3); align-items: stretch; padding: var(--sp-2) 0; border-bottom: 1px solid var(--hair); min-height: 64px; border-radius: var(--r-sm); transition: background .12s; }
+.cal-day:last-child { border-bottom: none; }
+.cal-day.today .dn, .cal-day.today .dd { color: var(--teal-deep); }
+.cal-day.drop { background: var(--bg-2); outline: 1px dashed var(--teal-deep); }
+.cal-date { width: 40px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.cal-date .dn { font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-mute); }
+.cal-date .dd { font-size: 20px; font-weight: 500; }
+.cal-tiles { flex: 1; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.cal-rest { font-family: var(--mono); font-size: 12px; color: var(--ink-mute); opacity: .6; }
+.tile { position: relative; flex: 1 1 140px; min-height: 52px; border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.tile.lift { background: var(--ink); color: var(--bg); }
+.tile.cardio { background: var(--sage); color: #1a1816; }
+.tile .tn { font-weight: 600; font-size: 14px; line-height: 1.25; padding-right: 20px; }
+.tile .tsub { font-family: var(--mono); font-size: 11px; opacity: .75; margin-top: 2px; }
+.tile.done { background: var(--bg-2); color: var(--ink); }
+.tile.done.cardio { background: var(--bg-2); }
+.tile .tick-s { position: absolute; top: 8px; right: 8px; width: 18px; height: 18px; border-radius: 50%; background: var(--teal); color: #1a1816; display: flex; align-items: center; justify-content: center; }
+.tile .ts { width: 12px; height: 12px; stroke-width: 2.5; }
+.tile.skipped { background: transparent; color: var(--ink-mute); border: 1px dashed var(--ink-mute); }
+.tile.skipped .tn { text-decoration: line-through; }
+.tile.missed { outline: 1px solid var(--danger); outline-offset: -1px; }
+.tile.lifted { opacity: .35; }
+.tile.ghost { position: fixed; z-index: 50; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); transform: scale(1.03); }

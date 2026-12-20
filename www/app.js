@@ -32,6 +32,7 @@
   catch (e) { S = defaults(); }
   if (!S.cardio) S.cardio = [];
   if (!S.settings) S.settings = { theme: 'system' };
+  if (!S.schedule) S.schedule = {};
   if (!S.cardioPlan && window.DEFAULT_CARDIO) S.cardioPlan = JSON.parse(JSON.stringify(window.DEFAULT_CARDIO));
   function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
@@ -142,9 +143,10 @@
     if (b && b.weeks && b.weeks.includes(wk) && wd === 3) return { session: s, week: wk, minutes: 30, benchmark: true, name: b.name, settings: b.protocol, notes: b.interpretation, started };
     return { session: s, week: wk, minutes: mins, benchmark: false, name: s.name, settings: s.settings, notes: s.notes, started };
   }
-  function cardioSheet(dateISO, sid) {
+  function cardioSheet(dateISO, sid, item) {
     const plan = S.cardioPlan;
-    let c = cardioFor(dateISO);
+    let c = item ? { session: { id: item.id }, week: item.week, minutes: item.minutes, benchmark: item.benchmark, name: item.name, settings: item.settings, notes: item.notes, planWeek: item.wISO } : cardioFor(dateISO);
+    if (item) sid = null;
     if (sid && plan) { const s = plan.sessions.find((x) => x.id === sid); if (s && (!c || c.session.id !== sid)) { const wk = cardioWeek(dateISO); c = { session: s, week: wk, minutes: (s.minutesByWeek && s.minutesByWeek[wk - 1]) || 30, benchmark: false, name: s.name, settings: s.settings, notes: s.notes }; } }
     const last = S.cardio.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).filter((x) => !c || x.sessionId === c.session.id).pop();
     sheet(`<span class="eyebrow">${c ? (c.benchmark ? 'Benchmark' : 'Zone 2') + ' · week ' + c.week : 'Cardio'}</span><h2>${esc(c ? c.name : 'Cardio session')}</h2>
@@ -155,7 +157,7 @@
       <label class="field"><span>Avg HR</span><input type="number" inputmode="numeric" id="c-hr" placeholder="${c && c.benchmark ? 'min 10–30' : 'optional'}"></label>
       <label class="field"><span>RPE</span><input type="number" inputmode="decimal" step="0.5" id="c-rpe" placeholder="${c && c.benchmark ? 'at end' : '3–4'}"></label></div>
       <label class="field"><span>Incline / speed or level</span><input type="text" id="c-set" value="${esc(last && last.setting ? last.setting : '')}" placeholder="e.g. 12% · 5.0 km/h, or level 7"></label>
-      <input type="hidden" id="c-sid" value="${c ? c.session.id : ''}"><input type="hidden" id="c-bench" value="${c && c.benchmark ? '1' : ''}"><input type="hidden" id="c-name" value="${esc(c ? c.name : 'Cardio')}">
+      <input type="hidden" id="c-sid" value="${c ? c.session.id : ''}"><input type="hidden" id="c-bench" value="${c && c.benchmark ? '1' : ''}"><input type="hidden" id="c-name" value="${esc(c ? c.name : 'Cardio')}"><input type="hidden" id="c-pw" value="${c && c.planWeek ? c.planWeek : ''}">
       <div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn primary grow" data-act="save-cardio">Save</button></div>`);
   }
   function cardioCard(dateISO) {
@@ -289,59 +291,202 @@
   const ts = (s) => parseISO(s).getTime();
 
   // ---------- views ----------
+  // ---------- weekly calendar ----------
+  let calOffset = 0; // weeks from the current week
+  function addDays(dISO, n) { const d = parseISO(dISO); d.setDate(d.getDate() + n); return iso(d); }
+  function weekStart(dISO) { const d = parseISO(dISO); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); }
+  const inWeek = (dISO, wISO) => { const k = daysBetween(wISO, dISO); return k >= 0 && k < 7; };
+  function inPlan(startDate, weeks, dISO) {
+    if (!startDate) return true;
+    const k = daysBetween(startDate, dISO);
+    return k >= 0 && (!weeks || k < weeks * 7);
+  }
+  function plannedItems(wISO) {
+    const items = []; const ov = (S.schedule && S.schedule[wISO]) || {};
+    const p = S.program;
+    p.days.forEach((d) => {
+      const def = addDays(wISO, (d.weekday + 6) % 7);
+      const startOk = inPlan(p.startDate, p.weeks, def);
+      if (!startOk) return;
+      const o = ov['L:' + d.id];
+      const done = S.sessions.find((x) => x.dayId === d.id && (x.planWeek ? x.planWeek === wISO : inWeek(x.date, wISO)));
+      items.push({ key: 'L:' + d.id, kind: 'lift', id: d.id, name: d.name, def, date: o && o !== 'skip' ? o : def, skipped: o === 'skip', week: blockWeek(def), done, wISO, sub: d.exercises.length + ' exercises' });
+    });
+    const c = S.cardioPlan;
+    if (c) c.sessions.forEach((x) => {
+      const def = addDays(wISO, (x.weekday + 6) % 7);
+      if (!inPlan(c.startDate, c.weeks, def)) return;
+      const wk = cardioWeek(def);
+      const b = c.benchmark; const bench = !!(b && b.weeks && b.weeks.includes(wk) && x.weekday === 3);
+      const o = ov['C:' + x.id];
+      const done = S.cardio.find((y) => y.sessionId === x.id && (y.planWeek ? y.planWeek === wISO : inWeek(y.date, wISO)));
+      const mins = bench ? 30 : (x.minutesByWeek && x.minutesByWeek[wk - 1]) || x.minutes || 30;
+      items.push({ key: 'C:' + x.id, kind: 'cardio', id: x.id, name: bench ? b.name : x.name, def, date: o && o !== 'skip' ? o : def, skipped: o === 'skip', week: wk, done, wISO, benchmark: bench, minutes: mins, settings: bench ? b.protocol : x.settings, notes: bench ? b.interpretation : x.notes, sub: mins + ' min' });
+    });
+    return items;
+  }
+  function findItem(wISO, key) { return plannedItems(wISO).find((i) => i.key === key); }
+
+  function tileHTML(it, today) {
+    const cls = ['tile', it.kind, it.done ? 'done' : '', it.skipped ? 'skipped' : '', !it.done && !it.skipped && it.date < today ? 'missed' : ''].join(' ');
+    let sub = it.sub;
+    if (it.done && it.kind === 'lift') { const s = it.done; sub = (s.duration ? s.duration + ' min · ' : '') + (() => { const n = s.entries.reduce((a, e) => a + e.sets.length, 0); return n + (n === 1 ? ' set' : ' sets'); })() + (s.prs && s.prs.length ? ' · ' + s.prs.length + ' PR' : ''); }
+    if (it.done && it.kind === 'cardio') { const y = it.done; sub = y.minutes + ' min' + (y.avgHr ? ' · ' + y.avgHr + ' bpm' : ''); }
+    if (it.skipped) sub = 'Skipped';
+    return `<div class="${cls}" data-act="tile" data-key="${it.key}" data-w="${it.wISO}">${it.done ? `<span class="tick-s">${icon('check', 'icon ts')}</span>` : ''}<div class="tn">${esc(it.name)}</div><div class="tsub">${esc(sub)}</div></div>`;
+  }
+
   function viewToday() {
     if (S.active) return viewLogger();
-    const today = iso(), wk = blockWeek(today), sched = scheduledToday();
-    const doneToday = S.sessions.find((s) => s.date === today);
-    const nxt = nextScheduled();
-    const ctoday = cardioFor(today);
-    const weekNote = S.program.weekNotes && S.program.weekNotes[String(wk)];
-    const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const thisWeek = S.sessions.filter((s) => daysBetween(iso(monday), s.date) >= 0).length;
+    const today = iso(); let wISO = addDays(weekStart(today), calOffset * 7);
+    let items = plannedItems(wISO);
+    if (calOffset === 0 && !items.length) {
+      const starts = [S.program.startDate, S.cardioPlan && S.cardioPlan.startDate].filter((d) => d && d > today).sort();
+      if (starts.length) { calOffset = daysBetween(weekStart(today), weekStart(starts[0])) / 7; wISO = weekStart(starts[0]); items = plannedItems(wISO); }
+    }
+    const fl = items.find((i) => i.kind === 'lift');
+    const wk = fl ? fl.week : blockWeek(addDays(wISO, 6));
     const lw = latest('weight'), lbf = latest('bf');
-    let h = `<span class="eyebrow">${fmtDate(today, true)} · Week ${wk} of ${S.program.weeks || '—'}</span>`;
-    if (doneToday) h += `<h1>Session <em>done.</em></h1><p class="lede">${esc(doneToday.dayName)} logged. Next is ${nxt ? esc(nxt.day.name) + ' on ' + DAY_NAMES[nxt.day.weekday] : 'not scheduled'}.</p>`;
-    else if (sched) h += `<h1>${esc(sched.name)} <em>today.</em></h1><p class="lede">${sched.exercises.length} exercises, about 60 minutes.</p>`;
-    else h += `<h1>${ctoday && ctoday.started !== false ? (ctoday.benchmark ? 'Climb <em>test.</em>' : 'Zone 2 <em>today.</em>') : 'Rest <em>day.</em>'}</h1><p class="lede">${nxt ? 'Next is ' + esc(nxt.day.name) + ' on ' + DAY_NAMES[nxt.day.weekday] + '.' : ''} ${ctoday && ctoday.started !== false ? 'No lifting today.' : 'Hit your protein and steps.'}</p>`;
-    if (weekNote) h += `<div class="card paper small"><span class="eyebrow">This week</span>${esc(weekNote)}</div>`;
-    const cnote = S.cardioPlan && S.cardioPlan.weekNotes && S.cardioPlan.weekNotes[String(cardioWeek(today))];
-    if (ctoday && ctoday.started !== false && cnote) h += `<div class="card paper small"><span class="eyebrow">Cardio this week</span>${esc(cnote)}</div>`;
-    h += cardioCard(today);
-
-    h += `<div class="stats section" style="margin-top:0;margin-bottom:24px">
-      <div class="stat"><span class="v">${thisWeek}/${S.program.days.length}</span><span class="l">This week</span></div>
+    const lifts = items.filter((i) => i.kind === 'lift'), cardio = items.filter((i) => i.kind === 'cardio');
+    const end = addDays(wISO, 6);
+    const ws = parseISO(wISO), we = parseISO(end);
+    const range = ws.getDate() + (ws.getMonth() !== we.getMonth() ? ' ' + MONTHS[ws.getMonth()] : '') + '–' + we.getDate() + ' ' + MONTHS[we.getMonth()];
+    let h = `<span class="eyebrow">${calOffset === 0 ? fmtDate(today, true) : calOffset > 0 ? 'Ahead' : 'Past week'} · Week ${wk} of ${S.program.weeks || '—'}</span>`;
+    const todays = items.filter((i) => i.date === today && !i.skipped);
+    const nextUp = items.filter((i) => !i.done && !i.skipped && i.date >= today).sort((a, b) => (a.date < b.date ? -1 : 1))[0];
+    if (calOffset !== 0) h += `<h1>${range}</h1>`;
+    else if (todays.length && todays.every((i) => i.done)) h += `<h1>Today <em>done.</em></h1>`;
+    else if (todays.length) h += `<h1>${esc(todays.find((i) => !i.done).name)} <em>today.</em></h1>`;
+    else h += `<h1>Rest <em>day.</em></h1>`;
+    h += `<div class="row between weeknav"><button class="btn ghost sm" data-act="cal-prev" aria-label="Previous week">‹</button><span class="num small">${range}${calOffset !== 0 ? ` · <button class="link" data-act="cal-today">This week</button>` : ''}</span><button class="btn ghost sm" data-act="cal-next" aria-label="Next week">›</button></div>`;
+    h += `<div class="cal">`;
+    for (let k = 0; k < 7; k++) {
+      const d = addDays(wISO, k); const dd = parseISO(d);
+      const its = items.filter((i) => i.date === d);
+      h += `<div class="cal-day ${d === today ? 'today' : ''}" data-day="${d}"><div class="cal-date"><span class="dn">${DAY_NAMES[dd.getDay()]}</span><span class="dd num">${dd.getDate()}</span></div><div class="cal-tiles">${its.map((i) => tileHTML(i, today)).join('') || '<span class="cal-rest">Rest</span>'}</div></div>`;
+    }
+    h += `</div><p class="small mute" style="margin:8px 0 0">Tap a session to start or log it, even ahead of time. Press and hold to drag it to another day.</p>`;
+    const weekNote = S.program.weekNotes && S.program.weekNotes[String(wk)];
+    if (weekNote && lifts.length) h += `<div class="card paper small section" style="margin-top:24px"><span class="eyebrow">Lifting · week ${wk}</span>${esc(weekNote)}</div>`;
+    const cwk = cardio.length ? cardio[0].week : null;
+    const cnote = cwk && S.cardioPlan.weekNotes && S.cardioPlan.weekNotes[String(cwk)];
+    if (cnote) h += `<div class="card paper small"><span class="eyebrow">Cardio · week ${cwk}</span>${esc(cnote)}</div>`;
+    h += `<div class="stats section" style="margin-bottom:24px">
+      <div class="stat"><span class="v">${lifts.filter((i) => i.done).length}/${lifts.length}${cardio.length ? '<span class="mute" style="font-size:15px"> +' + cardio.filter((i) => i.done).length + '/' + cardio.length + '</span>' : ''}</span><span class="l">Lift + cardio</span></div>
       <div class="stat"><span class="v">${lw ? kg(r1(avgWeight(7) || lw.v)) : '—'}</span><span class="l">Weight 7d</span></div>
       <div class="stat"><span class="v">${lbf ? r1(lbf.v) + '%' : '—'}</span><span class="l">Body fat</span></div></div>`;
-
-    const order = sched && !doneToday ? [sched, ...S.program.days.filter((d) => d !== sched)] : S.program.days;
-    order.forEach((d, i) => {
-      const primary = i === 0 && sched && !doneToday;
-      h += `<div class="card"><div class="card-head"><h3>${esc(d.name)}</h3><span class="tag ${primary ? '' : 'ghost'}">${DAY_NAMES[d.weekday] || '—'}</span></div>`;
-      if (primary) {
-        h += d.exercises.map((e) => { const t = target(e, wk); return `<div class="list-item small"><span>${esc(e.name)}</span><span class="num mute">${t.sets}×${t.repMin}–${t.repMax} @${t.rpe}</span></div>`; }).join('');
-        h += `<div style="margin-top:16px"><button class="btn primary block" data-act="start" data-id="${d.id}">Start session</button></div>`;
-      } else {
-        h += `<p class="small mute" style="margin:0 0 12px">${d.exercises.map((e) => esc(e.name)).join(' · ')}</p><button class="btn ghost sm" data-act="start" data-id="${d.id}">Start this instead</button>`;
-      }
-      h += `</div>`;
-    });
+    if (calOffset === 0 && nextUp && !todays.some((i) => !i.done)) h += `<button class="btn primary block" data-act="tile" data-key="${nextUp.key}" data-w="${nextUp.wISO}" style="margin-bottom:24px">Next: ${esc(nextUp.name)} · ${fmtDate(nextUp.date, true)}</button>`;
     const last = sortedSessions().pop();
     if (last) h += `<div class="section"><span class="eyebrow">Last session</span>${sessionSummary(last)}</div>`;
-    if (!ctoday && S.cardioPlan) h += `<div style="text-align:center;margin-top:8px"><button class="link" data-act="log-cardio-any">+ Log a cardio session</button></div>`;
+    if (S.cardioPlan) h += `<div style="text-align:center;margin-top:8px"><button class="link" data-act="log-cardio-any">+ Log an extra cardio session</button></div>`;
     return h;
   }
+
+  function tileSheet(wISO, key) {
+    const it = findItem(wISO, key); if (!it) return;
+    const today = iso();
+    let h = `<span class="eyebrow">${fmtDate(it.date, true)} · ${it.kind === 'lift' ? 'lifting' : it.benchmark ? 'benchmark' : 'Zone 2'} · week ${it.week}${it.date !== it.def ? ' · moved' : ''}</span><h2>${esc(it.name)}</h2>`;
+    if (it.kind === 'lift') {
+      const d = dayById(it.id);
+      h += `<div class="card paper" style="padding:8px 16px">${d.exercises.map((e) => { const t = target(e, it.week); return `<div class="list-item small"><span>${esc(e.name)}</span><span class="num mute">${t.sets}×${t.repMin}–${t.repMax} @${t.rpe}</span></div>`; }).join('')}</div>`;
+    } else {
+      h += `<p class="small">${it.minutes} min · ${esc(it.settings || '')}</p>${it.notes ? `<p class="small mute">${esc(it.notes)}</p>` : ''}`;
+    }
+    if (it.done) h += `<button class="btn ghost block" data-act="${it.kind === 'lift' ? 'session' : 'close-sheet'}" data-id="${it.kind === 'lift' ? it.done.id : ''}" style="margin:8px 0">Done ${fmtDate(it.done.date, true)}${it.kind === 'lift' ? ' · view' : ''}</button>`;
+    else if (!it.skipped) h += `<button class="btn primary block" data-act="${it.kind === 'lift' ? 'start-item' : 'log-item'}" data-key="${it.key}" data-w="${wISO}" style="margin:8px 0">${it.kind === 'lift' ? 'Start session' : 'Log cardio'}${it.date > today ? ' now (ahead)' : ''}</button>`;
+    if (!it.done) {
+      h += `<hr class="rule" style="margin:16px 0"><span class="eyebrow">Move to</span><div class="chips" style="flex-wrap:wrap">${[0, 1, 2, 3, 4, 5, 6].map((k) => { const d = addDays(wISO, k); return `<button class="chip ${d === it.date ? 'on' : ''}" data-act="move-pick" data-key="${it.key}" data-w="${wISO}" data-to="${d}">${DAY_NAMES[parseISO(d).getDay()]} ${parseISO(d).getDate()}</button>`; }).join('')}</div>
+        <div class="row" style="gap:16px">${it.skipped ? `<button class="link" data-act="skip-item" data-key="${it.key}" data-w="${wISO}" data-un="1">Unskip</button>` : `<button class="link" data-act="skip-item" data-key="${it.key}" data-w="${wISO}" style="color:var(--ink-mute)">Skip this week</button>`}${it.date !== it.def ? `<button class="link" data-act="move-reset" data-key="${it.key}" data-w="${wISO}">Back to ${DAY_NAMES[parseISO(it.def).getDay()]}</button>` : ''}</div>`;
+    }
+    sheet(h);
+  }
+  function moveScopeSheet(wISO, key, to) {
+    const it = findItem(wISO, key); if (!it || to === it.date) return closeSheet();
+    const dn = DAY_NAMES[parseISO(to).getDay()];
+    sheet(`<h2>Move ${esc(it.name)} to ${dn}?</h2><p class="small mute">"Every week" changes the plan from this week on. Past weeks keep their days.</p>
+      <button class="btn primary block" data-act="move-do" data-key="${key}" data-w="${wISO}" data-to="${to}" data-scope="week" style="margin-bottom:8px">This week only</button>
+      <button class="btn ghost block" data-act="move-do" data-key="${key}" data-w="${wISO}" data-to="${to}" data-scope="every" style="margin-bottom:8px">Every week</button>
+      <button class="btn ghost block" data-act="close-sheet">Cancel</button>`);
+  }
+  function setOverride(wISO, key, val) {
+    S.schedule = S.schedule || {}; S.schedule[wISO] = S.schedule[wISO] || {};
+    if (val == null) delete S.schedule[wISO][key]; else S.schedule[wISO][key] = val;
+    if (!Object.keys(S.schedule[wISO]).length) delete S.schedule[wISO];
+  }
+  function moveItem(wISO, key, to, scope) {
+    const it = findItem(wISO, key); if (!it) return;
+    if (scope === 'every') {
+      const wd = parseISO(to).getDay();
+      // freeze earlier weeks that have no override yet, so history stays where it happened
+      const obj = it.kind === 'lift' ? dayById(it.id) : S.cardioPlan.sessions.find((x) => x.id === it.id);
+      const oldWd = obj.weekday;
+      const thisWeekStart = wISO;
+      const pastWeeks = new Set();
+      [...S.sessions, ...S.cardio].forEach((x) => { const w = weekStart(x.date); if (w < thisWeekStart) pastWeeks.add(w); });
+      pastWeeks.forEach((w) => { if (!(S.schedule && S.schedule[w] && S.schedule[w][key])) setOverride(w, key, addDays(w, (oldWd + 6) % 7)); });
+      obj.weekday = wd;
+      Object.keys(S.schedule || {}).forEach((w) => { if (w >= thisWeekStart && S.schedule[w][key] && S.schedule[w][key] !== 'skip') setOverride(w, key, null); });
+    } else {
+      setOverride(wISO, key, to === it.def ? null : to);
+    }
+    save(); closeSheet(); render(); toast(it.name + ' moved to ' + DAY_NAMES[parseISO(to).getDay()] + (scope === 'every' ? ' every week' : ''));
+  }
+
+  // drag to move: press and hold a tile, then drag onto another day
+  let drag = null;
+  function onPointerDown(ev) {
+    const t = ev.target.closest('.tile'); if (!t || S.active) return;
+    if (t.classList.contains('done')) return;
+    const st = { el: t, x: ev.clientX, y: ev.clientY, id: ev.pointerId, armed: false, ghost: null, over: null };
+    st.timer = setTimeout(() => {
+      st.armed = true; buzz(20);
+      const r = t.getBoundingClientRect();
+      const g = t.cloneNode(true); g.classList.add('ghost'); g.style.width = r.width + 'px'; g.style.left = r.left + 'px'; g.style.top = r.top + 'px';
+      st.dx = st.x - r.left; st.dy = st.y - r.top; document.body.appendChild(g); st.ghost = g; t.classList.add('lifted');
+    }, 350);
+    drag = st;
+  }
+  function onPointerMove(ev) {
+    if (!drag) return;
+    if (!drag.armed) { if (Math.abs(ev.clientX - drag.x) > 8 || Math.abs(ev.clientY - drag.y) > 8) { clearTimeout(drag.timer); drag = null; } return; }
+    ev.preventDefault();
+    drag.ghost.style.left = ev.clientX - drag.dx + 'px'; drag.ghost.style.top = ev.clientY - drag.dy + 'px';
+    drag.ghost.style.display = 'none'; const under = document.elementFromPoint(ev.clientX, ev.clientY); drag.ghost.style.display = '';
+    const day = under && under.closest('[data-day]');
+    if (drag.over && drag.over !== day) drag.over.classList.remove('drop');
+    if (day) day.classList.add('drop'); drag.over = day;
+    // auto-scroll near edges
+    if (ev.clientY < 80) window.scrollBy(0, -8); else if (ev.clientY > window.innerHeight - 140) window.scrollBy(0, 8);
+  }
+  function onPointerUp() {
+    if (!drag) return;
+    clearTimeout(drag.timer);
+    const st = drag; drag = null;
+    if (!st.armed) return;
+    suppressClick = true; setTimeout(() => { suppressClick = false; }, 400);
+    if (st.ghost) st.ghost.remove(); st.el.classList.remove('lifted');
+    if (st.over) st.over.classList.remove('drop');
+    if (st.over && st.over.dataset.day) moveScopeSheet(st.el.dataset.w, st.el.dataset.key, st.over.dataset.day);
+  }
+  let suppressClick = false;
+  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('pointermove', onPointerMove, { passive: false });
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerUp);
+  document.addEventListener('touchmove', (ev) => { if (drag && drag.armed) ev.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', (ev) => { if (ev.target.closest('.tile')) ev.preventDefault(); });
 
   function sessionSummary(s) {
     const sets = s.entries.reduce((a, e) => a + e.sets.filter((x) => x.done).length, 0);
     const vol = s.entries.reduce((a, e) => a + e.sets.reduce((b, x) => b + (x.done ? (num(x.w) || 0) * (num(x.r) || 0) : 0), 0), 0);
     return `<div class="card" data-act="session" data-id="${s.id}" style="cursor:pointer"><div class="card-head"><h3>${esc(s.dayName)}</h3><span class="num small mute">${fmtDate(s.date, true)}</span></div>
-      <div class="num small mute">${sets} sets · ${Math.round(vol).toLocaleString()} kg volume${s.duration ? ' · ' + s.duration + ' min' : ''}${s.prs && s.prs.length ? ' · ' + s.prs.length + ' PR' : ''}</div></div>`;
+      <div class="num small mute">${sets} set${sets === 1 ? '' : 's'} · ${Math.round(vol).toLocaleString()} kg volume${s.duration ? ' · ' + s.duration + ' min' : ''}${s.prs && s.prs.length ? ' · ' + s.prs.length + ' PR' : ''}</div></div>`;
   }
 
-  function startSession(dayId) {
-    const d = dayById(dayId); const date = iso(); const wk = blockWeek(date);
+  function startSession(dayId, week, planWeek) {
+    const d = dayById(dayId); const date = iso(); const wk = week || blockWeek(date);
     S.active = {
-      id: uid(), date, dayId, dayName: d.name, week: wk, startedAt: Date.now(),
+      id: uid(), date, dayId, dayName: d.name, week: wk, planWeek: planWeek || weekStart(date), startedAt: Date.now(),
       entries: d.exercises.map((e) => {
         const t = target(e, wk); const cue = progression(e.name, t, null, wk);
         const last = lastPerf(e.name);
@@ -394,7 +539,7 @@
       if (best > prev && prev > 0) prs.push({ name: e.name, e1rm: r1(best), prev: r1(prev) });
     });
     const sess = {
-      id: a.id, date: a.date, dayId: a.dayId, dayName: a.dayName, week: a.week, startedAt: a.startedAt,
+      id: a.id, date: a.date, dayId: a.dayId, dayName: a.dayName, week: a.week, planWeek: a.planWeek, startedAt: a.startedAt,
       duration: Math.round((Date.now() - a.startedAt) / 60000), prs,
       entries: a.entries.map((e) => ({ name: e.name, target: e.target, sets: e.sets.filter((s) => s.done).map((s) => ({ w: s.w, r: s.r, rpe: s.rpe, done: true })) })).filter((e) => e.sets.length)
     };
@@ -642,7 +787,8 @@
   // ---------- events ----------
   function onClick(ev) {
     const tb = ev.target.closest('[data-tab]');
-    if (tb) { tab = tb.dataset.tab; render(); window.scrollTo(0, 0); return; }
+    if (tb) { if (tb.dataset.tab === 'today' && tab === 'today') calOffset = 0; tab = tb.dataset.tab; render(); window.scrollTo(0, 0); return; }
+    if (suppressClick) { suppressClick = false; return; }
     const el = ev.target.closest('[data-act]'); if (!el) return;
     const act = el.dataset.act, a = S.active;
     const ei = el.dataset.ei != null ? +el.dataset.ei : null, si = el.dataset.si != null ? +el.dataset.si : null;
@@ -699,12 +845,25 @@
       case 'del-session-now': S.sessions = S.sessions.filter((s) => s.id !== el.dataset.id); save(); closeSheet(); render(); break;
       case 'hist-ex': histEx = el.dataset.name; render(); break;
       case 'log-cardio': cardioSheet(iso()); break;
+      case 'tile': tileSheet(el.dataset.w, el.dataset.key); break;
+      case 'cal-prev': calOffset--; render(); break;
+      case 'cal-next': calOffset++; render(); break;
+      case 'cal-today': calOffset = 0; render(); break;
+      case 'start-item': {
+        if (S.active) return toast('Finish or discard the open session first');
+        const it = findItem(el.dataset.w, el.dataset.key); closeSheet(true); startSession(it.id, it.week, it.wISO); break;
+      }
+      case 'log-item': { const it = findItem(el.dataset.w, el.dataset.key); cardioSheet(iso() < it.date ? iso() : it.date, null, it); break; }
+      case 'move-pick': moveScopeSheet(el.dataset.w, el.dataset.key, el.dataset.to); break;
+      case 'move-do': moveItem(el.dataset.w, el.dataset.key, el.dataset.to, el.dataset.scope); break;
+      case 'move-reset': setOverride(el.dataset.w, el.dataset.key, null); save(); closeSheet(); render(); break;
+      case 'skip-item': setOverride(el.dataset.w, el.dataset.key, el.dataset.un ? null : 'skip'); save(); closeSheet(); render(); break;
       case 'log-cardio-any':
         sheet(`<h2>Which session?</h2>${S.cardioPlan.sessions.map((x) => `<button class="btn ghost block" style="margin-bottom:8px" data-act="log-cardio-id" data-id="${x.id}">${esc(x.name)}</button>`).join('')}<button class="btn ghost block" data-act="close-sheet">Cancel</button>`); break;
       case 'log-cardio-id': cardioSheet(iso(), el.dataset.id); break;
       case 'save-cardio': {
         const m = num($('#c-min').value); if (!m) return toast('Enter minutes');
-        S.cardio.push({ id: uid(), date: $('#c-date').value || iso(), sessionId: $('#c-sid').value, name: $('#c-name').value, minutes: m, avgHr: num($('#c-hr').value), rpe: num($('#c-rpe').value), setting: $('#c-set').value.trim(), benchmark: !!$('#c-bench').value });
+        S.cardio.push({ id: uid(), date: $('#c-date').value || iso(), sessionId: $('#c-sid').value, name: $('#c-name').value, minutes: m, avgHr: num($('#c-hr').value), rpe: num($('#c-rpe').value), setting: $('#c-set').value.trim(), benchmark: !!$('#c-bench').value, planWeek: $('#c-pw').value || (($('#c-sid').value) ? weekStart($('#c-date').value || iso()) : '') });
         save(); closeSheet(); render(); toast('Cardio logged'); break;
       }
       case 'del-cardio': S.cardio = S.cardio.filter((x) => x.id !== el.dataset.id); save(); render(); break;
