@@ -3,5 +3,15 @@
   "appName": "HONNE Lift",
   "webDir": "www",
   "backgroundColor": "#f5f0e8",
-  "android": { "backgroundColor": "#f5f0e8" }
+  "android": {
+    "backgroundColor": "#f5f0e8"
+  },
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "statsUrl": "",
+      "updateUrl": "",
+      "channelUrl": ""
+    }
+  }
 }

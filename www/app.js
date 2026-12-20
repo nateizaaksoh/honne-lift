@@ -9,7 +9,7 @@
   const native = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const P = {};
   if (native && window.capacitorExports && window.capacitorExports.registerPlugin) {
-    ['Filesystem', 'Share', 'Haptics', 'App'].forEach((n) => { try { P[n] = window.capacitorExports.registerPlugin(n); } catch (e) {} });
+    ['Filesystem', 'Share', 'Haptics', 'App', 'CapacitorUpdater'].forEach((n) => { try { P[n] = window.capacitorExports.registerPlugin(n); } catch (e) {} });
   }
 
   // ---------- state ----------
@@ -508,7 +508,8 @@
       <div class="row wrap"><button class="btn primary sm" data-act="export">Export backup</button><button class="btn ghost sm" data-act="import">Restore backup</button></div>
       <p class="num small mute" style="margin-top:12px">${S.sessions.length} sessions · ${S.body.length} weigh-ins</p></div>`;
     h += `<div style="text-align:center;margin-top:24px"><button class="link" data-act="wipe" style="color:#b8624e">Erase all data</button></div>`;
-    h += `<p class="num small mute" style="text-align:center;margin-top:24px">HONNE Lift v${window.APP_VERSION || '1.0'}</p>`;
+    h += `<div class="card" style="margin-top:24px"><span class="eyebrow">Updates</span><p class="small" style="margin-bottom:12px">The app checks for updates each time it opens and installs them on the next launch.${updateNote ? '<br><span class="mute">' + esc(updateNote) + '</span>' : ''}</p><button class="btn ghost sm" data-act="check-update">Check now</button></div>`;
+    h += `<p class="num small mute" style="text-align:center;margin-top:24px">HONNE Lift v${window.APP_VERSION || '1.0'} · native ${window.NATIVE_VERSION || 1}</p>`;
     return h;
   }
 
@@ -693,6 +694,7 @@
       case 'confirm-restore': if (pendingRestore) { const o = pendingRestore; delete o.exportedAt; delete o.app; S = Object.assign(defaults(), o); pendingRestore = null; save(); closeSheet(); render(); toast('Backup restored'); } break;
       case 'wipe': sheet(`<h2>Erase all data?</h2><p>Type ERASE to confirm. Export a backup first if you might want it.</p><input type="text" id="wipe-txt"><div class="row" style="margin-top:16px"><button class="btn ghost grow" data-act="close-sheet">Cancel</button><button class="btn danger grow" data-act="wipe-now">Erase</button></div>`); break;
       case 'wipe-now': if ($('#wipe-txt').value === 'ERASE') { S = defaults(); save(); closeSheet(); render(); toast('Erased'); } else toast('Type ERASE to confirm'); break;
+      case 'check-update': checkUpdate(true); break;
       case 'close-sheet': closeSheet(); break;
     }
   }
@@ -719,6 +721,38 @@
   document.addEventListener('change', onInput);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) drawTimer(); });
   if (P.App && P.App.addListener) P.App.addListener('backButton', () => { if ($('#sheet')) closeSheet(); else if (tab !== 'today') { tab = 'today'; render(); } else if (P.App.minimizeApp) P.App.minimizeApp(); });
+
+  // ---------- live updates (web bundle, Capgo updater in manual mode) ----------
+  let updateNote = '';
+  async function checkUpdate(manual) {
+    if (!native || !P.CapacitorUpdater || !window.UPDATE_URL) { if (manual) toast('Updates work in the installed app only'); return; }
+    try {
+      const http = window.capacitorExports && window.capacitorExports.CapacitorHttp;
+      const res = await http.get({ url: window.UPDATE_URL + '?t=' + Date.now(), responseType: 'json' });
+      if (res.status !== 200) throw new Error('HTTP ' + res.status);
+      const m = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+      if (!m || !m.version || m.version === window.APP_VERSION) { updateNote = 'Up to date (' + window.APP_VERSION + ')'; if (manual) toast(updateNote); return; }
+      if (m.minNative && m.minNative > (window.NATIVE_VERSION || 1)) {
+        updateNote = 'Version ' + m.version + ' needs a new APK. Download it from the latest release.';
+        if (manual || !localStorage.getItem('apk-nag-' + m.version)) { toast('New APK needed for ' + m.version); localStorage.setItem('apk-nag-' + m.version, '1'); }
+        return;
+      }
+      if (localStorage.getItem('staged-version') === m.version) { updateNote = 'Update ' + m.version + ' applies when you next reopen the app'; if (manual) toast(updateNote); return; }
+      if (manual) toast('Downloading ' + m.version + '…');
+      const b = await P.CapacitorUpdater.download({ url: m.url, version: m.version, checksum: m.checksum });
+      await P.CapacitorUpdater.next({ id: b.id });
+      localStorage.setItem('staged-version', m.version);
+      updateNote = 'Update ' + m.version + ' downloaded. It applies when you next reopen the app';
+      toast('Update ready. Reopen the app to apply');
+    } catch (e) { updateNote = 'Update check failed: ' + (e && e.message ? e.message : e); if (manual) toast(updateNote); }
+    if (tab === 'settings') render();
+  }
+  if (native && P.CapacitorUpdater) {
+    P.CapacitorUpdater.notifyAppReady().catch(() => {});
+    if (localStorage.getItem('staged-version') === window.APP_VERSION) localStorage.removeItem('staged-version');
+    setTimeout(() => checkUpdate(false), 3000);
+    if (P.App && P.App.addListener) P.App.addListener('resume', () => checkUpdate(false));
+  }
 
   window.__honne = { get state() { return S; }, render, importProgram, setTab: (t) => { tab = t; render(); } };
   render();

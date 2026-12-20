@@ -33,6 +33,15 @@ jobs:
           sed -i "s/window.APP_VERSION = '[^']*'/window.APP_VERSION = '${VERSION_NAME}'/" www/index.html
           npx cap sync android
 
+      - name: Package live-update bundle
+        run: |
+          NATIVE=$(grep -o "NATIVE_VERSION = [0-9]*" www/index.html | grep -o "[0-9]*$")
+          (cd www && zip -qr $RUNNER_TEMP/bundle-${VERSION_NAME}.zip .)
+          SUM=$(sha256sum $RUNNER_TEMP/bundle-${VERSION_NAME}.zip | cut -d' ' -f1)
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION_NAME}/bundle-${VERSION_NAME}.zip"
+          printf '{"version":"%s","url":"%s","checksum":"%s","minNative":%s}\n' "$VERSION_NAME" "$URL" "$SUM" "$NATIVE" > $RUNNER_TEMP/latest.json
+          cat $RUNNER_TEMP/latest.json
+
       - name: Set up signing key
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
@@ -65,7 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${VERSION_NAME}" "$RUNNER_TEMP/HONNE-Lift-${VERSION_NAME}.apk" \
+          gh release create "v${VERSION_NAME}" "$RUNNER_TEMP/HONNE-Lift-${VERSION_NAME}.apk" "$RUNNER_TEMP/bundle-${VERSION_NAME}.zip" "$RUNNER_TEMP/latest.json" \
             --title "HONNE Lift ${VERSION_NAME}" \
-            --notes "Download the APK below on your phone and open it to install or update. Updates install over the top and keep your data." \
+            --notes "Installed app updates itself from this release on next launch. Fresh install: download the APK and open it." \
             --target "${GITHUB_SHA}"
