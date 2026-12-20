@@ -1,0 +1,67 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install and sync web assets
+        run: |
+          npm ci
+          sed -i "s/window.APP_VERSION = '[^']*'/window.APP_VERSION = '${VERSION_NAME}'/" www/index.html
+          npx cap sync android
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.jks
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk $RUNNER_TEMP/HONNE-Lift-${VERSION_NAME}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HONNE-Lift-${{ env.VERSION_NAME }}
+          path: ${{ runner.temp }}/HONNE-Lift-${{ env.VERSION_NAME }}.apk
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${VERSION_NAME}" "$RUNNER_TEMP/HONNE-Lift-${VERSION_NAME}.apk" \
+            --title "HONNE Lift ${VERSION_NAME}" \
+            --notes "Download the APK below on your phone and open it to install or update. Updates install over the top and keep your data." \
+            --target "${GITHUB_SHA}"

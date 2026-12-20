@@ -1,0 +1,7 @@
+{
+  "appId": "com.honne.lift",
+  "appName": "HONNE Lift",
+  "webDir": "www",
+  "backgroundColor": "#f5f0e8",
+  "android": { "backgroundColor": "#f5f0e8" }
+}
